@@ -2,6 +2,17 @@
 
 > Chi tiết kỹ thuật về nguyên nhân và giải pháp sửa lỗi được lưu tại [NHAT_KY_HE_THONG_VA_GHI_NHO_SUA_LOI.md](file:///c:/Users/Admin/Desktop/HKDN/HKDN2026/docs/NHAT_KY_HE_THONG_VA_GHI_NHO_SUA_LOI.md).
 
+## Đợt 4 — 6 Lỗi Bảo mật API, Thanh toán Tiền mặt & Validate Đặt bàn do nhóm test phát hiện (6/6 ✅)
+
+| Tick | Mã | Hạng mục / Lỗi phát hiện | File đã sửa & Giải pháp | Kết quả |
+| :---: | :---: | :--- | :--- | :---: |
+| `[x]` | **QA-17** | **BUG-01 (Đặt bàn - Bảo mật)**: Hủy/xác nhận đặt bàn qua API không cần đăng nhập | `backend/src/routes/reservationRoutes.js`, `backend/src/controllers/reservationController.js`: Gắn `verifyToken` & `isHostOrStaffOrAdmin` cho `confirm`/`status`/`check-in`; gắn `verifyToken` + kiểm tra chính chủ hoặc nhân viên cho `cancel` (trả `401`/`403` nếu không hợp lệ). | ✅ **PASS** |
+| `[x]` | **QA-18** | **BUG-02 (Đánh giá - Bảo mật & Validate)**: Gửi đánh giá nội dung rỗng (`""`) & Xóa đánh giá không cần quyền Admin | `backend/src/routes/reviewRoutes.js`, `backend/src/controllers/reviewController.js`: Bắt buộc `content` không rỗng (>= 2 ký tự), thêm rate-limit chống spam (`429`), gắn `verifyToken + isAdmin` cho `DELETE /api/reviews/:id` và `isStaffOrAdmin` cho `reply`/`status`. | ✅ **PASS** |
+| `[x]` | **QA-19** | **BUG-01 (Thanh toán tiền mặt)**: Khách đưa thiếu tiền vẫn thanh toán thành công | `admin/app.js`, `admin/staff.js`, `backend/src/controllers/orderController.js`: Kiểm tra `cashGiven >= finalPrice` ở cả Frontend & Backend, báo rõ số tiền còn thiếu và giữ nguyên trạng thái `UNPAID`. | ✅ **PASS** |
+| `[x]` | **QA-20** | **BUG-02 (Thanh toán tiền mặt)**: Bỏ trống tiền khách đưa vẫn thanh toán thành công | `admin/app.js`, `admin/staff.js`, `backend/src/controllers/orderController.js`: Chặn thanh toán tiền mặt khi bỏ trống hoặc không hợp lệ ở cả Frontend & Backend (trả `400`). | ✅ **PASS** |
+| `[x]` | **QA-21** | **BUG-01 (Đặt bàn - Trùng bàn)**: Hai khách đặt cùng khung giờ vẫn bị xếp chung Bàn 1 | `backend/src/controllers/reservationController.js`: Bổ sung trạng thái `PENDING` vào danh sách kiểm tra trùng lịch (`['PENDING', 'CONFIRMED', 'CHECKED_IN']`), tự động xếp bàn trống khác hoặc báo hết bàn. | ✅ **PASS** |
+| `[x]` | **QA-22** | **BUG-02 (Đặt bàn - Validate)**: Nhận số khách âm (`-5`), giờ quá khứ (`01/01/2020`), SĐT sai (`"abc"`) | `backend/src/controllers/reservationController.js`: Validate chặt `guestName`, `guestPhone` (regex SĐT), `numberOfGuests` (nguyên 1–50), và `reservationTime` (phải ở tương lai), trả `400` kèm thông báo cụ thể. | ✅ **PASS** |
+
 ## Đợt 3 — 4 Hạng mục đã sửa & kiểm thử thành công (4/4 ✅)
 
 | Tick | Mã | Hạng mục / Chức năng | Giải pháp đã thực hiện | Kết quả |

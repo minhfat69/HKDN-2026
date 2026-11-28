@@ -695,26 +695,56 @@ exports.payOrder = async (req, res, next) => {
     const t = await sequelize.transaction();
     try {
         const { id } = req.params;
-        const { paymentMethod } = req.body;
+        const { paymentMethod, cashGiven } = req.body || {};
 
         const order = await Order.findByPk(id);
 
         if (!order) {
+            await t.rollback();
             return res.status(404).json({ message: "Không tìm thấy đơn hàng" });
         }
 
         if (order.paymentStatus === 'PAID') {
+            await t.rollback();
             return res.status(400).json({ message: "Đơn hàng này đã được thanh toán trước đó" });
         }
 
         if (!['READY', 'COMPLETED'].includes(order.status)) {
+            await t.rollback();
             return res.status(400).json({ message: "Đơn hàng phải ở trạng thái 'Chờ phục vụ' mới có thể thanh toán" });
+        }
+
+        const method = String(paymentMethod || 'CASH').toUpperCase();
+        const requiredAmount = Number(order.finalPrice ?? order.totalPrice ?? 0);
+
+        // Kiểm tra tiền khách đưa khi thanh toán TIỀN MẶT (BUG-01 & BUG-02)
+        if (method === 'CASH') {
+            if (cashGiven === undefined || cashGiven === null || String(cashGiven).trim() === '') {
+                await t.rollback();
+                return res.status(400).json({
+                    message: "Vui lòng nhập số tiền khách đưa trước khi xác nhận thanh toán tiền mặt!"
+                });
+            }
+            const givenNum = Number(cashGiven);
+            if (!Number.isFinite(givenNum) || givenNum < 0) {
+                await t.rollback();
+                return res.status(400).json({
+                    message: "Số tiền khách đưa không hợp lệ! Vui lòng nhập số tiền lớn hơn hoặc bằng tổng hóa đơn."
+                });
+            }
+            if (givenNum < requiredAmount) {
+                const shortage = requiredAmount - givenNum;
+                await t.rollback();
+                return res.status(400).json({
+                    message: `Khách chưa đưa đủ tiền! Tổng hóa đơn ${requiredAmount.toLocaleString('vi-VN')}₫, khách đưa ${givenNum.toLocaleString('vi-VN')}₫ (còn thiếu ${shortage.toLocaleString('vi-VN')}₫).`
+                });
+            }
         }
 
         await order.update({
             paymentStatus: 'PAID',
             status: 'COMPLETED',
-            paymentMethod: paymentMethod || 'CASH'
+            paymentMethod: method
         }, { transaction: t });
 
         // Lưu thông tin thanh toán vào bảng payments

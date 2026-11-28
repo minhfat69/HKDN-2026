@@ -159,3 +159,66 @@ Hệ thống **FutureSuShi (AppDatMon)** sử dụng cơ sở dữ liệu MySQL 
   - [admin/app.js](file:///c:/Users/Admin/Desktop/HKDN/HKDN2026/admin/app.js) & [admin/kitchen.js](file:///c:/Users/Admin/Desktop/HKDN/HKDN2026/admin/kitchen.js):
     - Tích hợp mục **🔥 Bếp KDS & Chế biến (`kitchen`)** trực tiếp vào Sidebar của trang Admin chính (`admin/index.html`).
     - Trên từng dòng món ăn của thẻ đơn hàng tại cột **Chờ chế biến** và **Bếp đang làm**, bổ sung nút **"🚫 Hủy món"** (`data-action="kitchen-cancel-item"`) và nút **"🚫 Hủy đơn"** để đầu bếp/quản lý bấm báo hủy ngay lập tức khi hết món đột xuất.
+
+---
+
+## 4. Chi tiết Nhật ký Sửa lỗi Đợt 4 — Bảo mật API, Thanh toán Tiền mặt & Validate Đặt bàn (QA-17 đến QA-22)
+
+### 🔹 QA-17 (BUG-01 Bảo mật Đặt bàn): Chặn hủy / xác nhận / đổi trạng thái đặt bàn qua API khi không đăng nhập
+- **Nguyên nhân**: Các route `PUT /api/reservations/:id/cancel`, `confirm`, `status`, `check-in` trong [backend/src/routes/reservationRoutes.js](file:///c:/Users/Admin/Desktop/HKDN/HKDN2026/backend/src/routes/reservationRoutes.js) không gắn middleware xác thực JWT (`verifyToken`) và phân quyền, khiến bất kỳ ai gọi Postman/cURL đều đổi trạng thái hoặc hủy đơn đặt bàn của khách khác được.
+- **Giải pháp & File đã sửa**:
+  - [backend/src/routes/reservationRoutes.js](file:///c:/Users/Admin/Desktop/HKDN/HKDN2026/backend/src/routes/reservationRoutes.js):
+    - Gắn `verifyToken, isHostOrStaffOrAdmin` cho `PUT /:id/confirm`, `PUT /:id/status`, `PUT /:id/check-in`.
+    - Gắn `verifyToken` cho `PUT /:id/cancel` và `optionalVerifyToken` cho `POST /`.
+  - [backend/src/controllers/reservationController.js](file:///c:/Users/Admin/Desktop/HKDN/HKDN2026/backend/src/controllers/reservationController.js):
+    - Trong `cancelReservation`: Kiểm tra nếu không phải `ADMIN`/`STAFF`/`HOST` thì bắt buộc phải là chính chủ đơn đặt bàn (`reservation.user_id === req.user.id`), ngược lại trả về `403 Forbidden`.
+    - Trong `updateReservationStatus`: Kiểm tra trạng thái hợp lệ thuộc `['PENDING', 'CONFIRMED', 'CHECKED_IN', 'COMPLETED', 'CANCELLED']`.
+
+### 🔹 QA-18 (BUG-02 Bảo mật & Validate Đánh giá): Chặn gửi đánh giá nội dung rỗng, giới hạn spam & yêu cầu quyền Admin khi xóa đánh giá
+- **Nguyên nhân**: `POST /api/reviews` trong [backend/src/controllers/reviewController.js](file:///c:/Users/Admin/Desktop/HKDN/HKDN2026/backend/src/controllers/reviewController.js) chỉ kiểm tra `rating` (1–5), bỏ qua kiểm tra `content` rỗng và không có rate limit; đồng thời `DELETE /api/reviews/:id` (cũng như `reply`, `status`) trong [backend/src/routes/reviewRoutes.js](file:///c:/Users/Admin/Desktop/HKDN/HKDN2026/backend/src/routes/reviewRoutes.js) chưa gắn middleware xác thực JWT & phân quyền.
+- **Giải pháp & File đã sửa**:
+  - [backend/src/routes/reviewRoutes.js](file:///c:/Users/Admin/Desktop/HKDN/HKDN2026/backend/src/routes/reviewRoutes.js):
+    - Gắn `verifyToken, isAdmin` cho `DELETE /:id` (chỉ Admin đã đăng nhập mới được xóa).
+    - Gắn `verifyToken, isStaffOrAdmin` cho `PUT/POST /:id/reply` và `PUT/POST /:id/status`.
+    - Gắn `optionalVerifyToken` cho `POST /`.
+  - [backend/src/controllers/reviewController.js](file:///c:/Users/Admin/Desktop/HKDN/HKDN2026/backend/src/controllers/reviewController.js):
+    - Bắt buộc `content` sau khi `trim()` phải có ít nhất 2 ký tự (trả `400 Bad Request` nếu rỗng).
+    - Kiểm tra `rating` phải là số nguyên 1–5 và kiểm tra định dạng SĐT nếu có gửi kèm.
+    - Bổ sung giới hạn tần suất chống spam (`reviewRateLimitMap`: tối đa 5 đánh giá / 60 giây mỗi IP/người dùng, vượt quá trả `429 Too Many Requests`).
+
+### 🔹 QA-19 & QA-20 (BUG-01 & BUG-02 Thanh toán Tiền mặt): Chặn xác nhận thanh toán khi bỏ trống hoặc khách đưa thiếu tiền
+- **Nguyên nhân**: Ở cả giao diện Admin ([admin/app.js](file:///c:/Users/Admin/Desktop/HKDN/HKDN2026/admin/app.js)) và Staff ([admin/staff.js](file:///c:/Users/Admin/Desktop/HKDN/HKDN2026/admin/staff.js)), nút `#btn-confirm-cash-paid` không kiểm tra giá trị ô `#cash-given-input` mà gọi thẳng `PUT /api/orders/:id/pay` với `{ paymentMethod: 'CASH' }`, và Backend ([backend/src/controllers/orderController.js](file:///c:/Users/Admin/Desktop/HKDN/HKDN2026/backend/src/controllers/orderController.js)) cũng không kiểm tra `cashGiven`.
+- **Giải pháp & File đã sửa**:
+  - [admin/app.js](file:///c:/Users/Admin/Desktop/HKDN/HKDN2026/admin/app.js) & [admin/staff.js](file:///c:/Users/Admin/Desktop/HKDN/HKDN2026/admin/staff.js):
+    - Khi bấm **Xác nhận đã thu tiền mặt**, bắt buộc kiểm tra ô `#cash-given-input`: từ chối nếu bỏ trống, số âm/không hợp lệ, hoặc nhỏ hơn tổng tiền hóa đơn (hiển thị rõ số tiền còn thiếu và focus lại ô nhập).
+    - Hiển thị cảnh báo đỏ `Còn thiếu ... ₫` ngay khi nhân viên gõ số tiền nhỏ hơn tổng hóa đơn.
+    - Truyền kèm `cashGiven` lên API `PUT /api/orders/:id/pay`.
+  - [backend/src/controllers/orderController.js](file:///c:/Users/Admin/Desktop/HKDN/HKDN2026/backend/src/controllers/orderController.js):
+    - Trong `payOrder`: Khi `paymentMethod === 'CASH'`, bắt buộc phải có `cashGiven` hợp lệ và `cashGiven >= finalPrice`, ngược lại rollback transaction và trả về `400 Bad Request` kèm thông báo chi tiết số tiền còn thiếu.
+
+### 🔹 QA-21 (BUG-01 Trùng bàn khi đặt cùng khung giờ): Hai khách đặt cùng khung giờ bị xếp chung Bàn 1
+- **Nguyên nhân**: Trong `createReservation` tại [backend/src/controllers/reservationController.js](file:///c:/Users/Admin/Desktop/HKDN/HKDN2026/backend/src/controllers/reservationController.js), câu truy vấn kiểm tra trùng bàn chỉ lọc `status: { [Op.in]: ['CONFIRMED', 'CHECKED_IN'] }` mà **bỏ sót trạng thái `PENDING`**, dẫn đến các đơn đặt bàn mới cùng khung giờ (đều đang ở `PENDING`) đều bị gán trùng vào Bàn 1.
+- **Giải pháp & File đã sửa**:
+  - [backend/src/controllers/reservationController.js](file:///c:/Users/Admin/Desktop/HKDN/HKDN2026/backend/src/controllers/reservationController.js):
+    - Cập nhật bộ lọc trùng lịch thành `status: { [Op.in]: ['PENDING', 'CONFIRMED', 'CHECKED_IN'] }` kèm `table_id: { [Op.ne]: null }` để mọi bàn đã có đơn `PENDING` trong khung giờ ±2 tiếng đều được đánh dấu là đã giữ, tự động xếp khách tiếp theo sang bàn trống khác (hoặc báo hết bàn nếu đã kín).
+
+### 🔹 QA-22 (BUG-02 Validate dữ liệu đầu vào Đặt bàn): Chặn số khách âm (`-5`), giờ trong quá khứ (`01/01/2020`) và SĐT sai định dạng (`"abc"`)
+- **Nguyên nhân**: `createReservation` trong [backend/src/controllers/reservationController.js](file:///c:/Users/Admin/Desktop/HKDN/HKDN2026/backend/src/controllers/reservationController.js) trước đó nhận thẳng `req.body` mà không kiểm tra hợp lệ ở Backend.
+- **Giải pháp & File đã sửa**:
+  - [backend/src/controllers/reservationController.js](file:///c:/Users/Admin/Desktop/HKDN/HKDN2026/backend/src/controllers/reservationController.js):
+    - Validate trước khi truy vấn DB:
+      - `guestName`: bắt buộc >= 2 ký tự.
+      - `guestPhone`: bắt buộc khớp định dạng SĐT Việt Nam `/^(0|\+84)[0-9]{8,10}$/`.
+      - `numberOfGuests`: bắt buộc là số nguyên từ `1` đến `50`.
+      - `reservationTime`: bắt buộc là ngày giờ hợp lệ và ở tương lai (`>= Date.now() - 5 phút`). Trả `400 Bad Request` kèm thông báo cụ thể nếu vi phạm.
+
+---
+
+## 5. Tích hợp Chatbot AI Trợ lý Khách hàng (Google Gemini `gemini-3.5-flash-lite` + Hybrid DB Fallback)
+
+- **Backend**:
+  - [backend/src/controllers/chatbotController.js](file:///c:/Users/Admin/Desktop/HKDN/HKDN2026/backend/src/controllers/chatbotController.js): Gọi Google Gemini API (`gemini-3.5-flash-lite` — cập nhật từ `2.5-flash-lite` do Google ngừng cấp `2.5-flash-lite` cho key mới), tự động tiêm ngữ cảnh thực tế từ MySQL gồm Thực đơn & Giá (ẩn `isSecretMenu`), Danh sách Voucher đang bật, Số lượng bàn trống hiện tại và thông tin nhà hàng FutureSuShi; tích hợp rate-limit (15 câu/phút/IP), giới hạn 8 tin nhắn lịch sử gần nhất và cơ chế **Hybrid Smart DB Fallback** khi chưa gắn `GEMINI_API_KEY` hoặc API tạm lỗi.
+  - [backend/src/routes/chatbotRoutes.js](file:///c:/Users/Admin/Desktop/HKDN/HKDN2026/backend/src/routes/chatbotRoutes.js) & [backend/src/app.js](file:///c:/Users/Admin/Desktop/HKDN/HKDN2026/backend/src/app.js): Khai báo `POST /api/chatbot/ask` và `GET /api/chatbot/status`.
+  - [backend/.env](file:///c:/Users/Admin/Desktop/HKDN/HKDN2026/backend/.env): Thêm cấu hình `GEMINI_API_KEY` và `GEMINI_MODEL=gemini-3.5-flash-lite`.
+- **Frontend**:
+  - [customer/js/app.js](file:///c:/Users/Admin/Desktop/HKDN/HKDN2026/customer/js/app.js): Tích hợp widget chat nổi ở góc phải dưới màn hình cho toàn bộ các trang khách (`index`, `menu`, `booking`, `review`, `about`, `contact`, `login`, `setting`), dùng đúng biến màu CSS của web khách, có nút gợi ý nhanh (*Thực đơn & Giá*, *Voucher*, *Bàn trống*, *Giờ mở cửa*) và hiệu ứng đang trả lời.
