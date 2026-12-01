@@ -48,20 +48,54 @@ exports.getAllReviews = async (req, res, next) => {
     }
 };
 
+// Bộ đếm giới hạn tần suất gửi đánh giá chống spam (theo IP / userId)
+const reviewRateLimitMap = new Map();
+const REVIEW_WINDOW_MS = 60 * 1000; // 1 phút
+const REVIEW_MAX_PER_WINDOW = 5;
+
 exports.createReview = async (req, res, next) => {
     try {
         const { user_id, phone, dish_name, content, rating } = req.body;
 
-        if (!rating || rating < 1 || rating > 5) {
-            return res.status(400).json({ message: "Số sao không hợp lệ (1-5)" });
+        // 1. Kiểm tra số sao hợp lệ (1-5)
+        const numRating = Number(rating);
+        if (!Number.isInteger(numRating) || numRating < 1 || numRating > 5) {
+            return res.status(400).json({ message: "Số sao đánh giá không hợp lệ (phải là số nguyên từ 1 đến 5)!" });
         }
 
+        // 2. Bắt buộc nhập nội dung đánh giá (không được để trống / chỉ có khoảng trắng)
+        const cleanContent = String(content || '').trim();
+        if (!cleanContent || cleanContent.length < 2) {
+            return res.status(400).json({ message: "Nội dung đánh giá không được để trống (tối thiểu 2 ký tự)!" });
+        }
+
+        // 3. Kiểm tra SĐT nếu có gửi kèm
+        const cleanPhone = phone ? String(phone).trim().replace(/[\s.-]/g, '') : null;
+        if (cleanPhone && !/^(0|\+84)[0-9]{8,10}$/.test(cleanPhone)) {
+            return res.status(400).json({ message: "Số điện thoại đính kèm đánh giá không hợp lệ!" });
+        }
+
+        // 4. Giới hạn tần suất gửi đánh giá (Rate limiting chống spam)
+        const rateKey = `${req.ip || 'unknown'}:${req.user?.id || cleanPhone || 'guest'}`;
+        const now = Date.now();
+        const history = (reviewRateLimitMap.get(rateKey) || []).filter(ts => now - ts < REVIEW_WINDOW_MS);
+        if (history.length >= REVIEW_MAX_PER_WINDOW) {
+            return res.status(429).json({
+                message: "Bạn đang gửi đánh giá quá nhanh! Vui lòng đợi 1 phút trước khi gửi tiếp."
+            });
+        }
+        history.push(now);
+        reviewRateLimitMap.set(rateKey, history);
+
+        const resolvedUserId = req.user?.id || user_id || null;
+        const cleanDishName = dish_name ? String(dish_name).trim() : null;
+
         const newReview = await Review.create({
-            user_id: user_id || null,
-            phone: phone || null,
-            dish_name,
-            content,
-            rating,
+            user_id: resolvedUserId,
+            phone: cleanPhone,
+            dish_name: cleanDishName,
+            content: cleanContent,
+            rating: numRating,
             status: 'VISIBLE'
         });
 

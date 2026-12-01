@@ -4519,12 +4519,36 @@ document.addEventListener('click', async event => {
 
   if (event.target.closest('#btn-confirm-cash-paid')) {
     if (!state.checkoutOrderId) return;
+    const cashInput = document.querySelector('#cash-given-input');
+    const rawVal = cashInput ? String(cashInput.value).trim() : '';
+    const amount = Number(state.checkoutAmount || 0);
+
+    if (rawVal === '') {
+      toast('danger', 'Chưa nhập tiền khách đưa', 'Vui lòng nhập số tiền khách đưa trước khi xác nhận thanh toán tiền mặt!');
+      if (cashInput) cashInput.focus();
+      return;
+    }
+
+    const given = Number(rawVal);
+    if (!Number.isFinite(given) || given < 0) {
+      toast('danger', 'Số tiền không hợp lệ', 'Vui lòng nhập số tiền khách đưa hợp lệ!');
+      if (cashInput) cashInput.focus();
+      return;
+    }
+
+    if (given < amount) {
+      const shortage = amount - given;
+      toast('danger', 'Khách chưa đưa đủ tiền', `Tổng hóa đơn ${formatCurrency(amount)}, khách đưa ${formatCurrency(given)} (còn thiếu ${formatCurrency(shortage)}).`);
+      if (cashInput) cashInput.focus();
+      return;
+    }
+
     try {
       await api(`/api/orders/${state.checkoutOrderId}/pay`, {
         method: 'PUT',
-        body: JSON.stringify({ paymentMethod: 'CASH' })
+        body: JSON.stringify({ paymentMethod: 'CASH', cashGiven: given })
       });
-      toast('success', 'Thanh toán thành công', `Đơn hàng #${state.checkoutOrderId} đã được thu tiền mặt.`);
+      toast('success', 'Thanh toán thành công', `Đơn hàng #${state.checkoutOrderId} đã được thu tiền mặt. Tiền thừa trả khách: ${formatCurrency(given - amount)}`);
       const modalEl = document.querySelector('#staff-payment-modal');
       if (modalEl) modalEl.classList.add('hidden');
       await reloadAfterMutation();
@@ -4572,13 +4596,23 @@ document.addEventListener('click', async event => {
 
 document.addEventListener('input', event => {
   if (event.target.id === 'cash-given-input') {
-    const given = Number(event.target.value || 0);
+    const rawVal = String(event.target.value || '').trim();
     const amount = Number(state.checkoutAmount || 0);
-    const change = Math.max(0, given - amount);
     const changeEl = document.querySelector('#cash-change-text');
-    if (changeEl) {
-      changeEl.textContent = formatCurrency(change);
-      changeEl.style.color = given >= amount && amount > 0 ? '#15803d' : '#dc2626';
+    if (!changeEl) return;
+    if (rawVal === '') {
+      changeEl.textContent = '0 ₫';
+      changeEl.style.color = '#64748b';
+      return;
+    }
+    const given = Number(rawVal);
+    if (!Number.isFinite(given) || given < amount) {
+      const shortage = Math.max(0, amount - (Number.isFinite(given) ? given : 0));
+      changeEl.textContent = `Còn thiếu ${formatCurrency(shortage)}`;
+      changeEl.style.color = '#dc2626';
+    } else {
+      changeEl.textContent = formatCurrency(given - amount);
+      changeEl.style.color = '#15803d';
     }
   }
 });

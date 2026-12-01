@@ -625,3 +625,207 @@ async function loadHeaderPoints() {
         headerPoints.textContent = "0";
     }
 }
+
+
+/*==================================================
+            WIDGET CHATBOT AI FUTURESUSHI
+==================================================*/
+(function () {
+    function initChatbotWidget() {
+        if (document.getElementById('cbw-button')) return;
+
+        const style = document.createElement('style');
+        style.textContent = `
+            #cbw-button {
+                position: fixed; right: 22px; bottom: 22px; z-index: 9999;
+                width: 58px; height: 58px; border-radius: 50%;
+                background: linear-gradient(135deg, var(--accent, #d62828), var(--accent-light, #ff595e));
+                color: #fff; border: 2px solid rgba(255,255,255,.18);
+                font-size: 24px; cursor: pointer;
+                box-shadow: 0 8px 24px rgba(214, 40, 40, .42);
+                display: flex; align-items: center; justify-content: center;
+                transition: transform .2s ease, box-shadow .2s ease;
+            }
+            #cbw-button:hover {
+                transform: scale(1.07);
+                box-shadow: 0 12px 28px rgba(214, 40, 40, .55);
+            }
+            #cbw-panel {
+                position: fixed; right: 22px; bottom: 92px; z-index: 9999;
+                width: min(350px, calc(100vw - 32px)); max-height: 490px;
+                display: none; flex-direction: column;
+                background: var(--panel, #18181b);
+                border: 1px solid var(--line, #34343a);
+                border-radius: 16px; overflow: hidden;
+                box-shadow: 0 16px 42px rgba(0,0,0,.55);
+                font-family: inherit;
+            }
+            #cbw-panel.open { display: flex; }
+            #cbw-header {
+                background: linear-gradient(135deg, var(--accent, #d62828), #b91c1c);
+                color: #fff; padding: 12px 14px;
+                display: flex; align-items: center; justify-content: space-between;
+                font-weight: 600; font-size: 14px;
+            }
+            #cbw-header-title { display: flex; align-items: center; gap: 8px; }
+            #cbw-badge {
+                font-size: 10px; font-weight: 700; padding: 2px 7px;
+                border-radius: 99px; background: rgba(255,255,255,.2);
+            }
+            #cbw-close {
+                background: transparent; border: none; color: #fff;
+                font-size: 18px; cursor: pointer; line-height: 1; padding: 2px 6px;
+            }
+            #cbw-quick {
+                display: flex; flex-wrap: wrap; gap: 6px;
+                padding: 8px 10px; border-bottom: 1px solid var(--line, #34343a);
+                background: rgba(255,255,255,.02);
+            }
+            .cbw-chip {
+                font-size: 11.5px; padding: 5px 9px; border-radius: 99px;
+                background: var(--panel-soft, #222225); color: #e4e4e7;
+                border: 1px solid var(--line, #34343a); cursor: pointer;
+                transition: .2s;
+            }
+            .cbw-chip:hover {
+                border-color: var(--accent, #d62828);
+                color: #fff;
+            }
+            #cbw-messages {
+                flex: 1; overflow-y: auto; padding: 12px; display: flex;
+                flex-direction: column; gap: 9px; min-height: 220px; max-height: 310px;
+            }
+            .cbw-msg {
+                max-width: 86%; padding: 9px 12px; border-radius: 12px;
+                font-size: 13px; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
+            }
+            .cbw-msg.user {
+                align-self: flex-end;
+                background: linear-gradient(135deg, var(--accent, #d62828), var(--accent-light, #ff595e));
+                color: #fff; border-bottom-right-radius: 4px;
+            }
+            .cbw-msg.bot {
+                align-self: flex-start;
+                background: var(--panel-soft, #222225);
+                color: var(--text, #fff);
+                border: 1px solid rgba(255,255,255,.06);
+                border-bottom-left-radius: 4px;
+            }
+            .cbw-msg.typing { opacity: .75; font-style: italic; }
+            #cbw-inputRow {
+                display: flex; align-items: center; gap: 6px;
+                padding: 8px 10px; border-top: 1px solid var(--line, #34343a);
+                background: #141417;
+            }
+            #cbw-input {
+                flex: 1; border: 1px solid var(--line, #34343a); border-radius: 10px;
+                background: var(--panel-soft, #222225); color: var(--text, #fff);
+                padding: 9px 11px; font-size: 13px; outline: none;
+            }
+            #cbw-input:focus { border-color: var(--accent, #d62828); }
+            #cbw-send {
+                border: none; border-radius: 10px;
+                background: var(--gold, #f4b400); color: #111;
+                padding: 9px 13px; cursor: pointer; font-weight: 700; font-size: 13px;
+            }
+            #cbw-send:disabled { opacity: .5; cursor: not-allowed; }
+        `;
+        document.head.appendChild(style);
+
+        const button = document.createElement('button');
+        button.id = 'cbw-button';
+        button.title = 'Trợ lý AI FutureSuShi';
+        button.innerHTML = '🤖';
+        document.body.appendChild(button);
+
+        const panel = document.createElement('div');
+        panel.id = 'cbw-panel';
+        panel.innerHTML = `
+            <div id="cbw-header">
+                <div id="cbw-header-title">
+                    <span>🍣 Trợ lý AI FutureSuShi</span>
+                    <span id="cbw-badge">AI</span>
+                </div>
+                <button type="button" id="cbw-close" title="Đóng">×</button>
+            </div>
+            <div id="cbw-quick">
+                <button type="button" class="cbw-chip" data-q="Thực đơn hôm nay có món gì ngon và giá bao nhiêu?">🍣 Thực đơn & Giá</button>
+                <button type="button" class="cbw-chip" data-q="Hiện tại có mã giảm giá voucher nào không?">🎟️ Voucher</button>
+                <button type="button" class="cbw-chip" data-q="Bây giờ nhà hàng còn bàn trống không?">🪑 Bàn trống</button>
+                <button type="button" class="cbw-chip" data-q="Giờ mở cửa và hotline nhà hàng là gì?">🕒 Giờ mở cửa</button>
+            </div>
+            <div id="cbw-messages"></div>
+            <div id="cbw-inputRow">
+                <input id="cbw-input" type="text" placeholder="Hỏi về món ăn, giá, voucher, đặt bàn..." />
+                <button type="button" id="cbw-send">Gửi</button>
+            </div>
+        `;
+        document.body.appendChild(panel);
+
+        const messagesBox = panel.querySelector('#cbw-messages');
+        const input = panel.querySelector('#cbw-input');
+        const sendBtn = panel.querySelector('#cbw-send');
+        const closeBtn = panel.querySelector('#cbw-close');
+        const history = [];
+
+        function addMessage(role, text, extraClass = '') {
+            const div = document.createElement('div');
+            div.className = `cbw-msg ${role} ${extraClass}`.trim();
+            div.textContent = text;
+            messagesBox.appendChild(div);
+            messagesBox.scrollTop = messagesBox.scrollHeight;
+            return div;
+        }
+
+        addMessage('bot', 'Xin chào! Mình là trợ lý AI của FutureSuShi 🍣. Bạn cần tư vấn thực đơn, giá món, mã giảm giá hay kiểm tra bàn trống?');
+
+        async function sendMessage(presetText) {
+            const text = (typeof presetText === 'string' ? presetText : input.value).trim();
+            if (!text) return;
+            addMessage('user', text);
+            input.value = '';
+            sendBtn.disabled = true;
+
+            const typingEl = addMessage('bot', 'Đang trả lời...', 'typing');
+
+            try {
+                const res = await fetch(`${API_BASE}/api/chatbot/ask`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ message: text, history: history.slice(-8) })
+                });
+                const data = await res.json().catch(() => ({}));
+                typingEl.remove();
+                const answer = data.answer || data.message || 'Xin lỗi, mình chưa trả lời được câu này.';
+                addMessage('bot', answer);
+                history.push({ role: 'user', text });
+                history.push({ role: 'bot', text: answer });
+            } catch (err) {
+                typingEl.remove();
+                addMessage('bot', 'Có lỗi kết nối tới máy chủ, bạn vui lòng thử lại sau hoặc gọi Hotline 0901 234 567 nhé.');
+            } finally {
+                sendBtn.disabled = false;
+                input.focus();
+            }
+        }
+
+        button.addEventListener('click', () => {
+            panel.classList.toggle('open');
+            if (panel.classList.contains('open')) input.focus();
+        });
+        closeBtn.addEventListener('click', () => panel.classList.remove('open'));
+        sendBtn.addEventListener('click', () => sendMessage());
+        input.addEventListener('keydown', e => {
+            if (e.key === 'Enter') sendMessage();
+        });
+        panel.querySelectorAll('.cbw-chip').forEach(chip => {
+            chip.addEventListener('click', () => sendMessage(chip.dataset.q));
+        });
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initChatbotWidget);
+    } else {
+        initChatbotWidget();
+    }
+})();
