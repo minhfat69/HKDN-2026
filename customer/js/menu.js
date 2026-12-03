@@ -1,36 +1,40 @@
 /*==================================================
-                VERIFY TABLE QR / TABLE PARAM
+                VERIFY TABLE QR / TABLE PARAM (MP-06)
 ==================================================*/
+let qrTableVerified = false;
+let qrErrorMessage = "";
 
 async function verifyTableQr() {
     const params = new URLSearchParams(window.location.search);
-    const qr =
-        params.get("qr") ||
-        params.get("table") ||
-        params.get("tableId") ||
-        sessionStorage.getItem("appdatmon_table_qr") ||
-        "1";
+    const explicitQr = params.get("qr") || params.get("table") || params.get("tableId");
+    const savedQr = sessionStorage.getItem("appdatmon_table_qr");
+    const qr = explicitQr || savedQr;
+
+    // Không tự gán bàn đầu tiên nếu chưa có mã QR hoặc mã QR sai (MP-06)
+    if (!qr) {
+        qrTableVerified = false;
+        qrErrorMessage = "Chưa xác thực bàn qua mã QR. Vui lòng quét mã QR trên bàn hoặc chọn đúng số bàn của bạn trước khi gửi đơn ăn tại bàn.";
+        sessionStorage.removeItem("appdatmon_table");
+        return false;
+    }
 
     try {
         const table = await api(`/api/tables/qr/${encodeURIComponent(qr)}`);
-        if (!table) {
-            throw new Error("Mã QR không hợp lệ.");
+        if (!table || !table.id) {
+            throw new Error("Mã QR không hợp lệ hoặc bàn không tồn tại.");
         }
         sessionStorage.setItem("appdatmon_table_qr", String(table.qrCode || qr));
         sessionStorage.setItem("appdatmon_table", JSON.stringify(table));
+        qrTableVerified = true;
+        qrErrorMessage = "";
         return true;
     } catch (error) {
-        console.warn("QR lookup fallback to first table:", error);
-        try {
-            const allTables = await api("/api/tables");
-            if (Array.isArray(allTables) && allTables.length > 0) {
-                const first = allTables[0];
-                sessionStorage.setItem("appdatmon_table_qr", String(first.qrCode || first.tableNumber || "1"));
-                sessionStorage.setItem("appdatmon_table", JSON.stringify(first));
-                return true;
-            }
-        } catch (_) {}
-        return true;
+        console.warn("QR verification failed:", error);
+        qrTableVerified = false;
+        qrErrorMessage = error.message || "Không thể xác thực mã QR bàn. Vui lòng quét lại mã QR hoặc chọn bàn hợp lệ.";
+        sessionStorage.removeItem("appdatmon_table");
+        sessionStorage.removeItem("appdatmon_table_qr");
+        return false;
     }
 }
 
@@ -75,11 +79,23 @@ document.addEventListener("DOMContentLoaded", async () => {
         loadAllTablesForMenu()
     ]);
 
-    // Nếu khách đã đăng nhập tài khoản trên trình duyệt, tự động nạp thông tin thành viên
+    // Nếu khách đã đăng nhập tài khoản trên trình duyệt, tự động nạp & đồng bộ điểm/hạng thẻ MỚI NHẤT từ server (Bug 5)
     try {
         const rawUser = localStorage.getItem("appdatmon_customer_user") || localStorage.getItem("appdatmon_user");
         const savedUser = JSON.parse(rawUser || "null");
         if (savedUser && (savedUser.phone || savedUser.id)) {
+            const token = localStorage.getItem("appdatmon_customer_token");
+            if (token) {
+                try {
+                    const livePts = await api("/api/points/me");
+                    if (livePts) {
+                        savedUser.points = Number(livePts.points ?? savedUser.points ?? 0);
+                        savedUser.tier = livePts.tier || livePts.rank || savedUser.tier || "MEMBER";
+                        savedUser.totalSpent = Number(livePts.totalSpent ?? savedUser.totalSpent ?? 0);
+                        localStorage.setItem("appdatmon_customer_user", JSON.stringify(savedUser));
+                    }
+                } catch (_) {}
+            }
             orderCustomerState.customerType = "MEMBER";
             orderCustomerState.memberUser = savedUser;
         }
@@ -306,35 +322,88 @@ function renderCart() {
     updatePricingBreakdownUI(subtotal, totalDiscount, finalAmount);
 }
 
+const VOUCHER_TIER_RANK = { ALL: -1, GUEST: -1, MEMBER: 0, SILVER: 1, GOLD: 2, VIP: 3 };
+
+function getCurrentCartUserTier() {
+    if (orderCustomerState.customerType === "MEMBER" && orderCustomerState.memberUser) {
+        return String(orderCustomerState.memberUser.tier || "MEMBER").toUpperCase();
+    }
+    return "GUEST";
+}
+
+function getClientVoucherTierRule(voucher) {
+    const code = String(voucher?.code || "").toUpperCase();
+    const requiredTier = String(voucher?.requiredTier || (
+        code.startsWith("VIP") ? "VIP" :
+        code.startsWith("GOLD") ? "GOLD" :
+        (code.startsWith("SILVER") || code === "SUSHI50K") ? "SILVER" : "ALL"
+    )).toUpperCase();
+    const tierNote = voucher?.tierNote || (
+        requiredTier === "VIP" ? "Chỉ dành cho hạng VIP (≥ 100.000 điểm)" :
+        requiredTier === "GOLD" ? "Dành cho hạng GOLD trở lên (≥ 40.000 điểm)" :
+        requiredTier === "SILVER" ? "Dành cho hạng SILVER trở lên (≥ 10.000 điểm)" :
+        "Áp dụng cho tất cả khách hàng"
+    );
+    return { requiredTier, tierNote };
+}
+
+function isVoucherTierAllowed(voucher) {
+    const { requiredTier } = getClientVoucherTierRule(voucher);
+    if (requiredTier === "ALL") return true;
+    const userRank = VOUCHER_TIER_RANK[getCurrentCartUserTier()] ?? -1;
+    const reqRank = VOUCHER_TIER_RANK[requiredTier] ?? -1;
+    return userRank >= reqRank;
+}
+
 function refreshEligibleVoucherOptions(subtotal) {
     const selectEl = document.getElementById("voucherSelectDropdown");
     const statusEl = document.getElementById("voucherStatusText");
     if (!selectEl) return;
 
     const currentVal = orderCustomerState.voucherCode || "";
-    const eligibleList = availableVouchers.filter(v => subtotal >= Number(v.minOrderValue || 0));
+    const eligibleList = availableVouchers.filter(v =>
+        subtotal > 0 && subtotal >= Number(v.minOrderValue || 0) && isVoucherTierAllowed(v)
+    );
 
-    selectEl.innerHTML = `<option value="">-- Chọn Voucher có sẵn (${eligibleList.length}/${availableVouchers.length} mã đủ điều kiện) --</option>` +
+    selectEl.innerHTML = `<option value="">-- Chọn Voucher (${eligibleList.length}/${availableVouchers.length} mã dùng được) --</option>` +
         availableVouchers.map(v => {
             const minVal = Number(v.minOrderValue || 0);
-            const isEligible = subtotal > 0 && subtotal >= minVal;
+            const tierOk = isVoucherTierAllowed(v);
+            const { requiredTier } = getClientVoucherTierRule(v);
+            const amountOk = subtotal > 0 && subtotal >= minVal;
+            const isEligible = tierOk && amountOk;
             const needMore = Math.max(0, minVal - subtotal);
-            const discLabel = v.discountType === "PERCENT" ? `${v.discountValue}%` : `${Number(v.discountValue).toLocaleString("vi-VN")}đ`;
+            const discLabel = v.discountType === "PERCENT" ? `${Number(v.discountValue)}%` : `${Number(v.discountValue).toLocaleString("vi-VN")}đ`;
+
+            let reason = `Đơn từ ${minVal.toLocaleString("vi-VN")}đ`;
+            if (!tierOk) {
+                reason = `Chỉ hạng ${requiredTier}`;
+            } else if (subtotal > 0 && !amountOk) {
+                reason = `Thiếu ${needMore.toLocaleString("vi-VN")}đ`;
+            }
+
             return `<option value="${v.code}" ${!isEligible ? "disabled" : ""} ${currentVal === v.code && isEligible ? "selected" : ""}>
-                ${isEligible ? "✅" : "🔒"} ${v.code} — Giảm ${discLabel} (Đơn từ ${minVal.toLocaleString("vi-VN")}đ${!isEligible && subtotal > 0 ? ` • thiếu ${needMore.toLocaleString("vi-VN")}đ` : ""})
+                ${isEligible ? "✅" : "🔒"} ${v.code} (-${discLabel}) • ${reason}
             </option>`;
         }).join("");
 
-    // Nếu mã đang chọn không còn đủ điều kiện đơn tối thiểu -> tự động gỡ mã
+    // Nếu mã đang chọn không còn đủ điều kiện hạng hoặc đơn tối thiểu -> tự động gỡ mã và báo ngắn gọn
     if (currentVal) {
         const activeV = availableVouchers.find(v => v.code === currentVal);
-        if (activeV && subtotal < Number(activeV.minOrderValue || 0)) {
-            orderCustomerState.voucherCode = "";
-            orderCustomerState.discountPreview = null;
-            const inputEl = document.getElementById("voucherInput");
-            if (inputEl) inputEl.value = "";
-            if (statusEl) {
-                statusEl.innerHTML = `<span style="color:#facc15;">⚠️ Đơn hàng cần đạt tối thiểu ${Number(activeV.minOrderValue || 0).toLocaleString("vi-VN")}đ để dùng mã ${currentVal}.</span>`;
+        if (activeV) {
+            const tierOk = isVoucherTierAllowed(activeV);
+            const minVal = Number(activeV.minOrderValue || 0);
+            if (!tierOk || subtotal < minVal) {
+                orderCustomerState.voucherCode = "";
+                orderCustomerState.discountPreview = null;
+                const inputEl = document.getElementById("voucherInput");
+                if (inputEl) inputEl.value = "";
+                if (statusEl) {
+                    const { tierNote } = getClientVoucherTierRule(activeV);
+                    statusEl.innerHTML = !tierOk
+                        ? `<span style="color:#f87171;">🔒 Mã ${currentVal} ${tierNote.toLowerCase()}.</span>`
+                        : `<span style="color:#facc15;">⚠️ Cần đơn tối thiểu ${minVal.toLocaleString("vi-VN")}đ để dùng mã ${currentVal}.</span>`;
+                }
             }
         }
     }
@@ -345,22 +414,22 @@ function updatePricingBreakdownUI(subtotal, totalDiscount, finalAmount) {
     if (!box) return;
 
     const isMember = orderCustomerState.customerType === "MEMBER" && orderCustomerState.memberUser;
-    const estPoints = isMember && finalAmount > 0 ? Math.max(10, Math.round(finalAmount * 0.05)) : 0;
+    const estPoints = isMember && finalAmount > 0 ? Math.max(10, Math.round(finalAmount * 0.01)) : 0;
 
     box.innerHTML = `
         <div style="display:flex; justify-content:space-between; color:#cbd5e1; font-size:13px;">
-            <span>Tạm tính (${cart.reduce((s, i) => s + i.quantity, 0)} món):</span>
+            <span>Tạm tính (${cart.reduce((s, i) => s + i.quantity, 0)} món)</span>
             <strong>${subtotal.toLocaleString("vi-VN")}đ</strong>
         </div>
         ${totalDiscount > 0 ? `
             <div style="display:flex; justify-content:space-between; color:#4ade80; font-size:13px;">
-                <span>Giảm giá (Hạng thẻ / Voucher / Điểm):</span>
+                <span>Ưu đãi đã áp dụng</span>
                 <strong>-${totalDiscount.toLocaleString("vi-VN")}đ</strong>
             </div>
         ` : ""}
-        <div style="display:flex; justify-content:space-between; color:${isMember ? "#facc15" : "#94a3b8"}; font-size:12.5px;">
-            <span>Điểm thưởng tích lũy:</span>
-            <strong>${isMember ? `+${estPoints.toLocaleString("vi-VN")} điểm (Thành viên)` : "0 điểm (Khách vãng lai)"}</strong>
+        <div style="display:flex; justify-content:space-between; color:${isMember ? "#facc15" : "#94a3b8"}; font-size:12px;">
+            <span>Điểm tích lũy dự kiến</span>
+            <strong>${isMember ? `+${estPoints.toLocaleString("vi-VN")} điểm` : "0 điểm (Vãng lai)"}</strong>
         </div>
     `;
 }
@@ -378,70 +447,83 @@ function mountGuestOrderControls() {
 
     const extraDiv = document.createElement("div");
     extraDiv.id = "guestExtraControls";
-    extraDiv.style.cssText = "margin-top:14px; display:grid; gap:10px; font-size:13px;";
+    extraDiv.style.cssText = "margin-top:12px; display:grid; gap:10px; font-size:13px;";
 
     const isLoggedInMember = orderCustomerState.customerType === "MEMBER" && orderCustomerState.memberUser;
     const tierRates = { MEMBER: "0%", SILVER: "3%", GOLD: "5%", VIP: "10%" };
-    const memberTier = orderCustomerState.memberUser?.tier || "MEMBER";
+    const memberTier = String(orderCustomerState.memberUser?.tier || "MEMBER").toUpperCase();
+    const memberPoints = Number(orderCustomerState.memberUser?.points || 0);
 
     extraDiv.innerHTML = `
-        <!-- 1. Chế độ ăn tại bàn & Chọn bàn -->
-        <div style="display:grid; grid-template-columns:1fr 115px; gap:6px;">
-            <select id="orderModeSelect" style="padding:9px; border-radius:10px; background:#27272a; color:#fff; border:1px solid #3f3f46; font-weight:600;">
-                <option value="DINE_IN">🍽️ Ăn tại bàn (QR)</option>
+        <!-- 1. Hình thức & Bàn -->
+        ${!qrTableVerified ? `
+            <div id="qrVerifyBanner" style="padding:8px 10px; border-radius:9px; background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.35); color:#fde68a; font-size:12px; line-height:1.4;">
+                ⚠️ ${qrErrorMessage || "Chưa quét QR bàn. Hãy chọn đúng số bàn bên dưới hoặc chuyển sang Giao tận nơi."}
+            </div>
+        ` : ""}
+        <div style="display:grid; grid-template-columns:1fr 112px; gap:6px;">
+            <select id="orderModeSelect" aria-label="Chọn hình thức đặt món" style="padding:9px 10px; border-radius:9px; background:#232329; color:#fff; border:1px solid #383842; font-weight:600; font-size:12.5px;">
+                <option value="DINE_IN">🍽️ Ăn tại bàn</option>
                 <option value="DELIVERY">🛵 Giao tận nơi</option>
             </select>
-            <select id="menuTableSelect" style="padding:9px; border-radius:10px; background:#27272a; color:#38bdf8; border:1px solid #3f3f46; font-weight:700;" title="Bàn đang ngồi">
-                ${allTablesList.map(t => `<option value="${t.id}" ${Number(t.id) === Number(currentTable?.id) ? "selected" : ""}>Bàn #${t.tableNumber}</option>`).join("") || `<option value="${currentTable?.id || 1}">Bàn #${currentTable?.tableNumber || 1}</option>`}
+            <select id="menuTableSelect" aria-label="Chọn bàn đang ngồi" style="padding:9px 8px; border-radius:9px; background:#232329; color:#38bdf8; border:1px solid #383842; font-weight:700; font-size:12.5px;" title="Bàn đang ngồi">
+                <option value="">Chọn bàn</option>
+                ${allTablesList.map(t => `<option value="${t.id}" ${currentTable?.id && Number(t.id) === Number(currentTable.id) ? "selected" : ""}>Bàn #${t.tableNumber}</option>`).join("")}
             </select>
         </div>
 
-        <!-- 2. Tài khoản Khách hàng (Xác thực qua Đăng nhập, không cho khách tự ý gán VIP của người khác) -->
-        <div style="background:#222226; padding:11px; border-radius:12px; border:1px solid #3f3f46; display:grid; gap:7px;">
-            <div style="font-weight:700; color:#f4f4f5; font-size:12.5px; display:flex; justify-content:space-between; align-items:center;">
-                <span><i class="fa-solid fa-user-shield" style="color:#ff595e"></i> Tài khoản & Quyền lợi Tích điểm</span>
-                ${isLoggedInMember
-                    ? `<span style="background:#14532d; color:#4ade80; padding:2px 8px; border-radius:99px; font-size:11px;">⭐ Đã đăng nhập</span>`
-                    : `<a href="login.html" style="color:#38bdf8; font-size:11.5px; text-decoration:underline;">Đăng nhập tích điểm →</a>`
-                }
-            </div>
+        <!-- 2. Thành viên & Điểm thưởng (Gọn 1 khối rõ ràng) -->
+        <div style="background:#202026; padding:10px 11px; border-radius:10px; border:1px solid #32323c; display:grid; gap:8px;">
             ${isLoggedInMember ? `
-                <div style="background:#14532d; color:#bbf7d0; padding:8px 10px; border-radius:8px; border:1px solid #22c55e; font-size:12px;">
-                    <div><strong>✅ ${orderCustomerState.memberUser.fullName || orderCustomerState.memberUser.username}</strong> (${orderCustomerState.memberUser.phone || ""})</div>
-                    <div style="font-size:11.5px; margin-top:2px;">Hạng thẻ: <strong style="color:#fde047">${memberTier} (Ưu đãi -${tierRates[memberTier] || "0%"})</strong> • Điểm hiện có: <strong>${Number(orderCustomerState.memberUser.points || 0).toLocaleString("vi-VN")} điểm</strong></div>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                    <div style="min-width:0;">
+                        <div style="font-weight:700; color:#f4f4f5; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                            ⭐ ${orderCustomerState.memberUser.fullName || orderCustomerState.memberUser.username}
+                        </div>
+                        <div style="font-size:11.5px; color:#a1a1aa; margin-top:2px;">
+                            Hạng <strong style="color:#fde047;">${memberTier}</strong> (Giảm ${tierRates[memberTier] || "0%"})
+                        </div>
+                    </div>
+                    <div style="text-align:right; flex-shrink:0;">
+                        <div style="font-size:11px; color:#a1a1aa;">Điểm khả dụng</div>
+                        <div style="font-weight:800; color:#4ade80; font-size:13px;">${memberPoints.toLocaleString("vi-VN")} đ</div>
+                    </div>
                 </div>
-                <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; padding-top:4px; border-top:1px dashed #3f3f46;">
-                    <span style="font-size:12px; color:#cbd5e1;">Dùng điểm thưởng (1đ = 1₫):</span>
-                    <input id="memberUsePointsInput" type="number" min="0" step="1000" value="0" style="width:105px; padding:5px 8px; border-radius:7px; background:#18181b; color:#fde047; border:1px solid #52525b; font-weight:700; text-align:right;" />
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:8px; border-top:1px dashed #32323c;">
+                    <label for="memberUsePointsInput" style="font-size:12px; color:#cbd5e1;">Đổi điểm (1đ = 1₫)</label>
+                    <div style="display:flex; align-items:center; gap:5px;">
+                        <input id="memberUsePointsInput" type="number" min="0" max="${memberPoints}" step="1000" value="0" style="width:92px; padding:5px 8px; border-radius:7px; background:#16161b; color:#fde047; border:1px solid #454552; font-weight:700; text-align:right; font-size:12.5px;" />
+                    </div>
                 </div>
             ` : `
-                <div style="color:#94a3b8; font-size:12px; line-height:1.45;">
-                    👤 Bạn đang gọi món dưới tư cách <strong>Khách vãng lai</strong>. <a href="login.html" style="color:#fde047; font-weight:600;">Đăng nhập tài khoản</a> hoặc báo SĐT cho Thu ngân tại quầy để tích điểm thành viên.
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:12px; color:#a1a1aa;">
+                    <span>👤 Khách vãng lai</span>
+                    <a href="login.html" style="color:#fde047; font-weight:600; text-decoration:none; white-space:nowrap;">Đăng nhập tích điểm →</a>
                 </div>
             `}
         </div>
 
-        <!-- 3. Chọn Mã Voucher Giảm Giá Có Sẵn (Tự động mở khóa khi đơn hàng đạt mức tối thiểu) -->
-        <div style="background:#222226; padding:11px; border-radius:12px; border:1px solid #3f3f46; display:grid; gap:7px;">
-            <div style="font-weight:700; color:#f4f4f5; font-size:12.5px; display:flex; justify-content:space-between; align-items:center;">
-                <span><i class="fa-solid fa-ticket" style="color:#f59e0b"></i> Voucher Khuyến Mãi Có Sẵn</span>
-                <span style="font-size:11px; color:#94a3b8;">Đạt mức đơn tối thiểu để áp dụng</span>
+        <!-- 3. Voucher Khuyến Mãi (Có phân quyền hạng rõ ràng) -->
+        <div style="background:#202026; padding:10px 11px; border-radius:10px; border:1px solid #32323c; display:grid; gap:7px;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+                <span style="font-weight:700; color:#f4f4f5; font-size:12.5px;"><i class="fa-solid fa-ticket" style="color:#f59e0b; margin-right:5px;"></i>Mã giảm giá</span>
+                <a href="setting.html" style="font-size:11px; color:#38bdf8; text-decoration:none;">Xem quyền lợi hạng</a>
             </div>
-            <select id="voucherSelectDropdown" style="padding:8px; border-radius:8px; background:#18181b; color:#fde047; border:1px solid #3f3f46; font-size:12.5px; font-weight:600;">
+            <select id="voucherSelectDropdown" aria-label="Chọn Voucher khuyến mãi" style="padding:8px; border-radius:8px; background:#16161b; color:#fde047; border:1px solid #383842; font-size:12px; font-weight:600;">
                 <option value="">-- Chọn Voucher khuyến mãi --</option>
             </select>
             <div style="display:flex; gap:6px;">
-                <input id="voucherInput" type="text" placeholder="Hoặc nhập mã Voucher khác..." style="flex:1; padding:8px 10px; border-radius:8px; background:#18181b; color:#fff; border:1px solid #3f3f46; font-size:12.5px;" />
-                <button type="button" id="btnApplyVoucher" style="padding:8px 12px; border-radius:8px; background:#16a34a; color:#fff; border:0; font-weight:700; cursor:pointer; font-size:12px;">Áp mã</button>
+                <input id="voucherInput" type="text" placeholder="Nhập mã Voucher..." style="flex:1; min-width:0; padding:7px 9px; border-radius:8px; background:#16161b; color:#fff; border:1px solid #383842; font-size:12px;" />
+                <button type="button" id="btnApplyVoucher" style="padding:7px 12px; border-radius:8px; background:#16a34a; color:#fff; border:0; font-weight:700; cursor:pointer; font-size:12px; white-space:nowrap;">Áp mã</button>
             </div>
             <div id="voucherStatusText" style="font-size:11.5px; color:#94a3b8;"></div>
         </div>
 
         <!-- 4. Ghi chú món ăn -->
-        <input id="orderNoteInput" type="text" placeholder="📝 Ghi chú đơn hàng (VD: ít cay, không hành...)" style="padding:9px 11px; border-radius:10px; background:#222226; color:#fff; border:1px solid #3f3f46;" />
+        <input id="orderNoteInput" type="text" placeholder="📝 Ghi chú cho bếp (VD: ít cay, không hành...)" style="padding:9px 11px; border-radius:9px; background:#202026; color:#fff; border:1px solid #32323c; font-size:12.5px;" />
 
-        <!-- 5. Bảng chi tiết Tạm tính / Giảm giá / Điểm tích lũy -->
-        <div id="pricingBreakdownBox" style="background:#222226; padding:10px 12px; border-radius:10px; border:1px solid #3f3f46; display:grid; gap:5px;"></div>
+        <!-- 5. Tóm tắt giá -->
+        <div id="pricingBreakdownBox" style="background:#202026; padding:10px 11px; border-radius:10px; border:1px solid #32323c; display:grid; gap:5px;"></div>
     `;
 
     if (totalRow) {
@@ -630,10 +712,18 @@ function bindCustomerCartControls() {
     document.getElementById("menuTableSelect")?.addEventListener("change", e => {
         const tableId = Number(e.target.value);
         const found = allTablesList.find(t => Number(t.id) === tableId);
+        const banner = document.getElementById("qrVerifyBanner");
         if (found) {
+            qrTableVerified = true;
             sessionStorage.setItem("appdatmon_table", JSON.stringify(found));
             sessionStorage.setItem("appdatmon_table_qr", String(found.qrCode || found.tableNumber));
+            if (banner) banner.style.display = "none";
             refreshGuestTableTracker(found.id);
+        } else {
+            qrTableVerified = false;
+            sessionStorage.removeItem("appdatmon_table");
+            if (banner) banner.style.display = "block";
+            refreshGuestTableTracker(0);
         }
     });
 }
@@ -729,8 +819,14 @@ async function checkout() {
         return;
     }
 
-    // Luồng 2: Khách ăn tại bàn (Guest hoặc Member)
-    const selectedTableId = Number(document.getElementById("menuTableSelect")?.value || JSON.parse(sessionStorage.getItem("appdatmon_table") || "{}")?.id || 1);
+    // Luồng 2: Khách ăn tại bàn (Guest hoặc Member) — bắt buộc đã xác thực/chọn bàn (MP-06)
+    const rawTableVal = document.getElementById("menuTableSelect")?.value || JSON.parse(sessionStorage.getItem("appdatmon_table") || "{}")?.id || "";
+    const selectedTableId = Number(rawTableVal);
+    if (!selectedTableId) {
+        showToast("Vui lòng quét mã QR trên bàn hoặc chọn đúng số bàn trước khi gửi đơn!");
+        document.getElementById("menuTableSelect")?.focus();
+        return;
+    }
 
     const body = {
         table_id: selectedTableId,
@@ -768,6 +864,10 @@ async function checkout() {
 async function refreshGuestTableTracker(tableId) {
     const box = document.getElementById("guestLiveOrderBox");
     if (!box) return;
+    if (!tableId) {
+        box.innerHTML = `<span style="color:#94a3b8;">Vui lòng quét mã QR hoặc chọn bàn để theo dõi đơn hàng trực tiếp.</span>`;
+        return;
+    }
     try {
         const orders = await api(`/api/orders/table/${tableId}`);
         if (!orders || !orders.length) {
@@ -795,5 +895,13 @@ async function refreshGuestTableTracker(tableId) {
                 💳 Yêu cầu thanh toán (Tiền mặt / QR)
             </button>
         `;
-    } catch (e) {}
+    } catch (e) {
+        console.warn("Load live table tracker error:", e);
+        box.innerHTML = `
+            <div style="color:#fca5a5; font-size:12.5px; display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <span>⚠️ Không thể tải trạng thái đơn tại Bàn #${tableId}.</span>
+                <button type="button" onclick="refreshGuestTableTracker(${Number(tableId)})" style="padding:4px 8px; border-radius:6px; background:#334155; color:#fff; font-size:11.5px; cursor:pointer;">Thử lại</button>
+            </div>
+        `;
+    }
 }

@@ -156,12 +156,22 @@ const updateUser = async (req, res) => {
             if (req.body.points !== undefined) updateData.points = Number(req.body.points);
             if (req.body.role !== undefined) updateData.role = req.body.role;
             if (req.body.status !== undefined) updateData.status = req.body.status;
+            if (req.body.tier !== undefined && req.body.tier !== '') updateData.tier = req.body.tier;
+            if (req.body.pinCode !== undefined) updateData.pinCode = req.body.pinCode;
         } else {
             // Non-admin roles (e.g. STAFF) can ONLY update points, fullName, phone, avatar
             if (req.body.points !== undefined) updateData.points = Number(req.body.points);
             if (req.body.fullName !== undefined) updateData.fullName = req.body.fullName;
             if (req.body.phone !== undefined) updateData.phone = req.body.phone;
             if (req.body.avatar !== undefined) updateData.avatar = req.body.avatar;
+        }
+
+        // Tự động xét thăng hạng nếu điểm được cập nhật đạt ngưỡng hạng cao hơn
+        if (updateData.points !== undefined && !req.body.tier) {
+            const { computeLoyaltyStatus } = require('./pointController');
+            const loyalty = computeLoyaltyStatus(updateData.points, user.totalSpent || 0);
+            updateData.tier = loyalty.tier;
+            updateData.membershipTier = loyalty.membershipTier;
         }
 
         await user.update(updateData);

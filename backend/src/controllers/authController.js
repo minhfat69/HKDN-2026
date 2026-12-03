@@ -90,8 +90,13 @@ exports.login = async (req, res) => {
                 id: user.id,
                 fullName: user.fullName,
                 username: user.username,
+                email: user.email,
                 phone: user.phone,
                 role: user.role,
+                points: Number(user.points || 0),
+                totalSpent: Number(user.totalSpent || 0),
+                tier: user.tier || 'MEMBER',
+                membershipTier: user.membershipTier || 'BAC'
             }
         });
 

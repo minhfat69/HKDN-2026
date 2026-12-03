@@ -11,35 +11,38 @@ document.addEventListener("DOMContentLoaded", () => {
             ".setting-item[data-section]"
         );
 
-    items.forEach(item => {
-
-        item.addEventListener("click", () => {
-
-            const section =
-                item.dataset.section;
-
-            openSettingSection(section);
-
-            setTimeout(() => {
-
-                const settingContent =
-                    document.getElementById(
-                        "settingContent"
-                    );
-
-                if (settingContent) {
-
-                    settingContent.scrollIntoView({
-                        behavior: "smooth",
-                        block: "start"
-                    });
-
-                }
-
-            }, 100);
-
+    const activateSettingItem = (item) => {
+        items.forEach(el => {
+            el.classList.remove("active");
+            el.setAttribute("aria-pressed", "false");
         });
+        item.classList.add("active");
+        item.setAttribute("aria-pressed", "true");
 
+        const section = item.dataset.section;
+        openSettingSection(section);
+
+        setTimeout(() => {
+            const settingContent = document.getElementById("settingContent");
+            if (settingContent) {
+                settingContent.scrollIntoView({ behavior: "smooth", block: "start" });
+            }
+        }, 100);
+    };
+
+    items.forEach(item => {
+        // MP-13: Hỗ trợ focus & kích hoạt bằng bàn phím (Tab, Enter, Space)
+        item.setAttribute("role", "button");
+        item.setAttribute("tabindex", "0");
+        item.setAttribute("aria-pressed", "false");
+
+        item.addEventListener("click", () => activateSettingItem(item));
+        item.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                activateSettingItem(item);
+            }
+        });
     });
 
 
@@ -49,15 +52,22 @@ document.addEventListener("DOMContentLoaded", () => {
         document.getElementById("settingLogout");
 
     if (logoutBtn) {
+        logoutBtn.setAttribute("role", "button");
+        logoutBtn.setAttribute("tabindex", "0");
 
-        logoutBtn.addEventListener("click", () => {
-
+        const triggerLogout = () => {
             if (typeof logout === "function") {
                 logout();
             }
+        };
 
+        logoutBtn.addEventListener("click", triggerLogout);
+        logoutBtn.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                triggerLogout();
+            }
         });
-
     }
 
 });
@@ -333,8 +343,9 @@ async function renderOrders(content) {
 
     try {
 
+        // Bug 6: Chỉ lấy đơn hàng CỦA CHÍNH KHÁCH ĐANG ĐĂNG NHẬP (/api/orders/my-orders)
         const orders =
-            await api("/api/orders");
+            await api("/api/orders/my-orders");
 
 
         if (
@@ -363,6 +374,14 @@ async function renderOrders(content) {
             return;
         }
 
+        const statusLabels = {
+            PENDING: "Chờ xác nhận",
+            CONFIRMED: "Đã xác nhận",
+            PREPARING: "Bếp đang nấu",
+            READY: "Sẵn sàng phục vụ",
+            COMPLETED: "Hoàn thành",
+            CANCELLED: "Đã hủy"
+        };
 
         content.innerHTML = `
 
@@ -373,31 +392,33 @@ async function renderOrders(content) {
                     <i class="fa-solid fa-receipt"></i>
 
                     <h2>
-                        Lịch sử đơn hàng
+                        Lịch sử đơn hàng (${orders.length})
                     </h2>
 
                 </div>
 
 
-                ${orders.map(order => `
+                ${orders.map(order => {
+                    const price = Number(order.finalPrice ?? order.totalPrice ?? order.total_amount ?? order.total ?? 0);
+                    const createdVal = order.created_at || order.createdAt;
+                    const itemsList = (order.OrderItems || [])
+                        .map(i => `${escapeSettingHtml(i.Product?.name || `Món #${i.product_id}`)} x${i.quantity}`)
+                        .join(", ");
+                    const stKey = String(order.status || "PENDING").toUpperCase();
+                    const payText = String(order.paymentStatus || "").toUpperCase() === "PAID" ? "Đã thanh toán" : "Chưa thanh toán";
 
+                    return `
                     <div class="history-item">
 
                         <div class="history-top">
 
                             <span class="history-title">
-                                Đơn hàng #${order.id}
+                                Đơn hàng #${order.id} ${order.RestaurantTable?.tableNumber ? `• Bàn #${order.RestaurantTable.tableNumber}` : ""}
                             </span>
 
                             <span class="history-date">
 
-                                ${
-                                    order.created_at
-                                    ? new Date(
-                                        order.created_at
-                                    ).toLocaleString("vi-VN")
-                                    : ""
-                                }
+                                ${createdVal ? new Date(createdVal).toLocaleString("vi-VN") : ""}
 
                             </span>
 
@@ -406,33 +427,21 @@ async function renderOrders(content) {
 
                         <div class="history-info">
 
-                            Trạng thái:
-
-                            <strong>
-                                ${
-                                    order.status ||
-                                    "Đang xử lý"
-                                }
-                            </strong>
+                            Trạng thái: <strong>${statusLabels[stKey] || stKey}</strong> • ${payText}
+                            ${itemsList ? `<br>Món đã gọi: ${itemsList}` : ""}
 
                         </div>
 
 
                         <div class="history-price">
 
-                            ${
-                                Number(
-                                    order.total_amount ||
-                                    order.total ||
-                                    0
-                                ).toLocaleString("vi-VN")
-                            }đ
+                            ${price.toLocaleString("vi-VN")}đ
 
                         </div>
 
                     </div>
-
-                `).join("")}
+                `;
+                }).join("")}
 
             </div>
 
@@ -497,8 +506,9 @@ async function renderBookings(content) {
 
     try {
 
+        // Bug 7: Chỉ lấy lịch đặt bàn CỦA CHÍNH KHÁCH ĐANG ĐĂNG NHẬP (/api/reservations/my-reservations)
         const bookings =
-            await api("/api/reservations");
+            await api("/api/reservations/my-reservations");
 
 
         if (
@@ -527,6 +537,14 @@ async function renderBookings(content) {
             return;
         }
 
+        const resStatusLabels = {
+            PENDING: "Chờ xác nhận",
+            CONFIRMED: "Đã xác nhận",
+            CHECKED_IN: "Đã nhận bàn",
+            COMPLETED: "Hoàn thành",
+            CANCELLED: "Đã hủy",
+            EXPIRED: "Hết hạn"
+        };
 
         content.innerHTML = `
 
@@ -537,34 +555,31 @@ async function renderBookings(content) {
                     <i class="fa-solid fa-calendar-check"></i>
 
                     <h2>
-                        Lịch sử đặt bàn
+                        Lịch sử đặt bàn (${bookings.length})
                     </h2>
 
                 </div>
 
 
-                ${bookings.map(booking => `
+                ${bookings.map(booking => {
+                    const resTimeVal = booking.reservationTime || booking.booking_time || booking.reservation_time;
+                    const resTimeText = resTimeVal ? new Date(resTimeVal).toLocaleString("vi-VN") : "Chưa cập nhật";
+                    const guestsVal = booking.numberOfGuests ?? booking.number_of_people ?? booking.guests ?? "Chưa cập nhật";
+                    const createdVal = booking.created_at || booking.createdAt;
+                    const stKey = String(booking.status || "PENDING").toUpperCase();
+                    const tableNum = booking.table?.tableNumber || booking.Table?.tableNumber || booking.table_id;
 
+                    return `
                     <div class="history-item">
 
                         <div class="history-top">
 
                             <span class="history-title">
-
-                                Đặt bàn #${booking.id}
-
+                                Đặt bàn #${booking.id} ${tableNum ? `• Bàn #${tableNum}` : ""}
                             </span>
 
                             <span class="history-date">
-
-                                ${
-                                    booking.created_at
-                                    ? new Date(
-                                        booking.created_at
-                                    ).toLocaleString("vi-VN")
-                                    : ""
-                                }
-
+                                ${createdVal ? new Date(createdVal).toLocaleString("vi-VN") : ""}
                             </span>
 
                         </div>
@@ -572,42 +587,18 @@ async function renderBookings(content) {
 
                         <div class="history-info">
 
-                            Thời gian:
-
-                            ${
-                                booking.booking_time ||
-                                booking.reservation_time ||
-                                booking.time ||
-                                "Chưa cập nhật"
-                            }
-
+                            Thời gian đến: <strong>${resTimeText}</strong>
                             <br>
-
-                            Số người:
-
-                            ${
-                                booking.number_of_people ||
-                                booking.guests ||
-                                booking.people ||
-                                "Chưa cập nhật"
-                            }
-
+                            Số khách: <strong>${guestsVal} người</strong>
                             <br>
-
-                            Trạng thái:
-
-                            <strong>
-                                ${
-                                    booking.status ||
-                                    "Đang xử lý"
-                                }
-                            </strong>
+                            Trạng thái: <strong>${resStatusLabels[stKey] || stKey}</strong>
+                            ${booking.note ? `<br>Ghi chú: ${escapeSettingHtml(booking.note)}` : ""}
 
                         </div>
 
                     </div>
-
-                `).join("")}
+                `;
+                }).join("")}
 
             </div>
 
@@ -1044,6 +1035,59 @@ function renderPoints(content) {
 
                 </div>
 
+                <!-- BẢNG LỘ TRÌNH & ĐIỀU KIỆN LÊN HẠNG THÀNH VIÊN (Mục 3) -->
+                <div class="points-progress-card" style="margin-top:16px;">
+                    <div style="margin-bottom:12px;">
+                        <h3 style="margin-bottom:4px;">🏆 Bảng Hạng Thành Viên & Điều Kiện Lên Hạng</h3>
+                        <p style="font-size:13px; color:#a1a1aa;">Mỗi đơn hàng thanh toán được tích <strong>+1%</strong> điểm thưởng (1 điểm = 1đ, VD: đơn 100.000đ tích 1.000 điểm). Hạng thẻ tự động thăng cấp khi đạt mốc điểm hoặc tổng chi tiêu:</p>
+                    </div>
+                    <div id="tierRoadmapGrid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:10px;">
+                        <div class="tier-road-card" data-tier="MEMBER" style="padding:12px; border-radius:12px; background:#222225; border:1px solid #34343a;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                                <strong style="color:#e4e4e7;">🥉 MEMBER</strong>
+                                <span style="font-size:11px; color:#a1a1aa;">0 – 9.999 điểm</span>
+                            </div>
+                            <div style="font-size:12px; color:#cbd5e1; line-height:1.5;">
+                                • Tích +1% điểm mỗi đơn<br>
+                                • Mở khóa mã <strong>WELCOME20K</strong>
+                            </div>
+                        </div>
+                        <div class="tier-road-card" data-tier="SILVER" style="padding:12px; border-radius:12px; background:#222225; border:1px solid #34343a;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                                <strong style="color:#cbd5e1;">🥈 SILVER (Bạc)</strong>
+                                <span style="font-size:11px; color:#38bdf8; font-weight:700;">≥ 10.000 điểm</span>
+                            </div>
+                            <div style="font-size:12px; color:#cbd5e1; line-height:1.5;">
+                                • Hoặc chi tiêu ≥ 1.000.000đ<br>
+                                • <strong>Giảm tự động -3%</strong> mọi đơn<br>
+                                • Mở khóa mã <strong>SUSHI50K</strong>
+                            </div>
+                        </div>
+                        <div class="tier-road-card" data-tier="GOLD" style="padding:12px; border-radius:12px; background:#222225; border:1px solid #34343a;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                                <strong style="color:#facc15;">🥇 GOLD (Vàng)</strong>
+                                <span style="font-size:11px; color:#facc15; font-weight:700;">≥ 40.000 điểm</span>
+                            </div>
+                            <div style="font-size:12px; color:#cbd5e1; line-height:1.5;">
+                                • Hoặc chi tiêu ≥ 4.000.000đ<br>
+                                • <strong>Giảm tự động -5%</strong> mọi đơn<br>
+                                • Dùng được <strong>WELCOME20K, SUSHI50K</strong>
+                            </div>
+                        </div>
+                        <div class="tier-road-card" data-tier="VIP" style="padding:12px; border-radius:12px; background:#222225; border:1px solid #34343a;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                                <strong style="color:#f472b6;">👑 VIP</strong>
+                                <span style="font-size:11px; color:#f472b6; font-weight:700;">≥ 100.000 điểm</span>
+                            </div>
+                            <div style="font-size:12px; color:#cbd5e1; line-height:1.5;">
+                                • Hoặc chi tiêu ≥ 10.000.000đ<br>
+                                • <strong>Giảm tự động -10%</strong> mọi đơn<br>
+                                • Mở khóa độc quyền mã <strong>VIP10</strong> & Menu VIP
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
             </div>
 
         </div>
@@ -1099,94 +1143,63 @@ async function loadMyPoints() {
         }
 
 
-        const points = data.points || 0;
+        const points = Number(data.points || 0);
+        const rank = data.tier || data.rank || "MEMBER";
+        const nextRank = data.nextRank || "SILVER";
+        const nextRankPoints = Number(data.nextRankPoints || 10000);
+        const progress = Number(data.progress || 0);
+        const remaining = Math.max(nextRankPoints - points, 0);
 
-        const nextRankPoints =
-            data.nextRankPoints || 500;
-
-        const progress =
-            data.progress || 0;
-
-        const remaining =
-            Math.max(
-                nextRankPoints - points,
-                0
-            );
-
+        // Đồng bộ lại điểm & hạng thẻ mới nhất vào localStorage để trang Thực đơn luôn hiển thị đúng (Bug 5 & Bug 8)
+        try {
+            const curUser = getCurrentUser();
+            if (curUser) {
+                curUser.points = points;
+                curUser.tier = rank;
+                localStorage.setItem(USER_KEY, JSON.stringify(curUser));
+            }
+        } catch (_) {}
 
         // Tổng điểm
-
-        const pointsElement =
-            document.getElementById(
-                "settingPoints"
-            );
-
+        const pointsElement = document.getElementById("settingPoints");
         if (pointsElement) {
-
-            pointsElement.innerHTML =
-                `${points} <small>điểm</small>`;
-
+            pointsElement.innerHTML = `${points.toLocaleString("vi-VN")} <small>điểm</small>`;
         }
-
 
         // Hạng
-
-        const rankElement =
-            document.getElementById(
-                "settingRank"
-            );
-
+        const rankElement = document.getElementById("settingRank");
         if (rankElement) {
-
-            rankElement.textContent =
-                data.rank || "MEMBER";
-
+            const discountText = data.discountPercent ? ` (Ưu đãi -${data.discountPercent}%)` : "";
+            rankElement.textContent = `${rank}${discountText}`;
         }
-
 
         // Badge
-
-        const badgeElement =
-            document.getElementById(
-                "settingRankBadge"
-            );
-
+        const badgeElement = document.getElementById("settingRankBadge");
         if (badgeElement) {
-
-            badgeElement.textContent =
-                data.rank || "MEMBER";
-
+            badgeElement.textContent = rank;
         }
-
 
         // Hạng tiếp theo
-
-        const nextRankElement =
-            document.getElementById(
-                "settingNextRank"
-            );
-
+        const nextRankElement = document.getElementById("settingNextRank");
         if (nextRankElement) {
-
-            nextRankElement.textContent =
-                `${data.rank || "MEMBER"} → ${data.nextRank || "SILVER"}`;
-
+            nextRankElement.textContent = data.isMaxRank
+                ? "Bạn đã đạt hạng thành viên cao nhất (VIP -10%)!"
+                : `${rank} → ${nextRank}`;
         }
-
 
         // Điểm hiện tại / điểm cần đạt
-
-        const progressText =
-            document.getElementById(
-                "settingPointProgress"
-            );
-
+        const progressText = document.getElementById("settingPointProgress");
         if (progressText) {
-
-            progressText.textContent =
-                `${points} / ${nextRankPoints}`;
-
+            progressText.textContent = `${points.toLocaleString("vi-VN")} / ${nextRankPoints.toLocaleString("vi-VN")}`;
         }
+
+        // Highlight thẻ hạng hiện tại trong bảng lộ trình
+        document.querySelectorAll("#tierRoadmapGrid .tier-road-card").forEach(card => {
+            const isCur = card.dataset.tier === rank;
+            card.style.borderColor = isCur ? "#facc15" : "#34343a";
+            card.style.background = isCur ? "rgba(250, 204, 21, 0.1)" : "#222225";
+            card.style.boxShadow = isCur ? "0 0 0 1px #facc15" : "none";
+        });
 
 
         // Thanh tiến trình

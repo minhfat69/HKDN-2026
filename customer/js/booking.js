@@ -6,6 +6,15 @@ const bookingForm = document.getElementById("bookingForm");
 const reservationList = document.getElementById("reservationList");
 let matchedMemberForBooking = null;
 let phoneCheckTimer = null;
+let phoneCheckSeq = 0;
+
+// MP-10: Tạo chuỗi ngày YYYY-MM-DD theo giờ địa phương (tránh lệch ngày UTC từ 00:00–06:59 giờ VN)
+function getLocalDateYYYYMMDD(dateObj = new Date()) {
+    const y = dateObj.getFullYear();
+    const m = String(dateObj.getMonth() + 1).padStart(2, "0");
+    const d = String(dateObj.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+}
 
 /*==================================================
                 INIT
@@ -14,11 +23,15 @@ let phoneCheckTimer = null;
 document.addEventListener("DOMContentLoaded", () => {
     if (!bookingForm) return;
 
-    // Điền mặc định ngày hôm nay & giờ hiện tại + 1 tiếng
+    // Điền mặc định ngày hôm nay theo giờ địa phương & đặt min date
     const dateInput = document.getElementById("reservationDate");
     const timeInput = document.getElementById("reservationTime");
-    if (dateInput && !dateInput.value) {
-        dateInput.value = new Date().toISOString().slice(0, 10);
+    const localToday = getLocalDateYYYYMMDD();
+    if (dateInput) {
+        dateInput.min = localToday;
+        if (!dateInput.value) {
+            dateInput.value = localToday;
+        }
     }
     if (timeInput && !timeInput.value) {
         timeInput.value = "19:00";
@@ -56,6 +69,7 @@ document.addEventListener("DOMContentLoaded", () => {
 async function checkBookingPhoneMember(phoneStr) {
     const badgeEl = document.getElementById("bookingPhoneMemberBadge");
     if (!badgeEl) return;
+    const reqId = ++phoneCheckSeq;
     const clean = String(phoneStr || "").trim();
     if (clean.length < 6) {
         matchedMemberForBooking = null;
@@ -64,6 +78,7 @@ async function checkBookingPhoneMember(phoneStr) {
     }
     try {
         const member = await api(`/api/ops/members/lookup?phone=${encodeURIComponent(clean)}`);
+        if (reqId !== phoneCheckSeq) return; // Tránh race condition khi người dùng gõ liên tục
         matchedMemberForBooking = member;
         const nameInput = document.getElementById("fullName");
         if (nameInput && !nameInput.value.trim() && member.fullName) {
@@ -71,6 +86,7 @@ async function checkBookingPhoneMember(phoneStr) {
         }
         badgeEl.innerHTML = `<span style="color:#4ade80; font-weight:600;">⭐ Thành viên: ${member.fullName} (Hạng ${member.tier || "MEMBER"} • ${Number(member.points || 0).toLocaleString("vi-VN")} điểm) — Tự động đồng bộ vào Bàn!</span>`;
     } catch (_) {
+        if (reqId !== phoneCheckSeq) return;
         matchedMemberForBooking = null;
         badgeEl.innerHTML = `<span style="color:#facc15;">👤 Khách vãng lai (SĐT chưa đăng ký tài khoản thành viên)</span>`;
     }
