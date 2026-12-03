@@ -15,8 +15,8 @@ const PORT = process.env.PORT || 3000;
 // Connect to Database and sync models
 connectDB();
 
-// Đồng bộ database
-sequelize.sync({ alter: true }).then(async () => {
+// Đồng bộ database (tránh alter:true gây lỗi ER_TOO_MANY_KEYS trên MySQL khi restart nhiều lần)
+sequelize.sync().then(async () => {
     console.log('Database synced successfully.');
     try {
         await sequelize.query("ALTER TABLE payments MODIFY COLUMN paymentMethod VARCHAR(50) NOT NULL DEFAULT 'CASH';");

@@ -7,20 +7,20 @@ async function awardLoyaltyPointsForOrder(order, t) {
     if (!user || typeof user.update !== 'function') return null;
 
     const paidAmount = Number(order.finalPrice || order.totalPrice || 0);
-    // Tích điểm: 5% giá trị đơn (hoặc tối thiểu 10 điểm nếu đơn > 0)
-    const earnedPoints = paidAmount > 0 ? Math.max(10, Math.round(paidAmount * 0.05)) : 0;
+    // Tích điểm: 1% giá trị đơn (1 điểm = 1đ, tối thiểu 10 điểm nếu đơn > 0)
+    const earnedPoints = paidAmount > 0 ? Math.max(10, Math.round(paidAmount * 0.01)) : 0;
     const nextPoints = Number(user.points || 0) + earnedPoints;
     const nextSpent = Number(user.totalSpent || 0) + paidAmount;
 
     let nextTier = user.tier || 'MEMBER';
     let nextMembershipTier = user.membershipTier || 'BAC';
-    if (nextSpent >= 5000000 || nextPoints >= 500000) {
+    if (nextSpent >= 10000000 || nextPoints >= 100000) {
         nextTier = 'VIP';
         nextMembershipTier = 'VIP';
-    } else if (nextSpent >= 2000000 || nextPoints >= 200000) {
+    } else if (nextSpent >= 4000000 || nextPoints >= 40000) {
         nextTier = 'GOLD';
         nextMembershipTier = 'VANG';
-    } else if (nextSpent >= 500000 || nextPoints >= 50000) {
+    } else if (nextSpent >= 1000000 || nextPoints >= 10000) {
         nextTier = 'SILVER';
         nextMembershipTier = 'BAC';
     }
@@ -116,10 +116,12 @@ exports.createOrder = async (req, res, next) => {
         const pointsToUse = parseInt(used_points) || 0;
         let appliedVoucherId = null;
         let appliedVoucherCode = null;
+        let orderCustomerTier = 'GUEST';
 
         if (user_id && typeof User?.findByPk === 'function') {
             const user = await User.findByPk(user_id, { transaction: t });
             if (user) {
+                orderCustomerTier = user.tier || 'MEMBER';
                 // 1. Luôn áp dụng chiết khấu hạng thẻ Thành viên (SILVER: 3%, GOLD: 5%, VIP: 10%)
                 const tierRates = { MEMBER: 0, SILVER: 0.03, GOLD: 0.05, VIP: 0.10 };
                 const tierDisc = Math.round(totalPrice * (tierRates[user.tier] || 0));
@@ -150,6 +152,13 @@ exports.createOrder = async (req, res, next) => {
             if (voucher.usageLimit > 0 && voucher.usedCount >= voucher.usageLimit) {
                 throw new Error(`Mã giảm giá "${cleanCode}" đã hết lượt sử dụng!`);
             }
+
+            const { getVoucherTierRule, isTierEligibleForVoucher, TIER_LABEL } = require('./operationsController');
+            const tierRule = getVoucherTierRule(voucher.code);
+            if (!isTierEligibleForVoucher(orderCustomerTier, tierRule.requiredTier)) {
+                throw new Error(`Mã "${cleanCode}" ${tierRule.tierNote.toLowerCase()}. Hạng hiện tại của bạn: ${TIER_LABEL[orderCustomerTier] || orderCustomerTier}.`);
+            }
+
             if (totalPrice < Number(voucher.minOrderValue || 0)) {
                 throw new Error(`Đơn hàng cần tối thiểu ${Number(voucher.minOrderValue).toLocaleString('vi-VN')}đ để áp dụng mã "${cleanCode}"!`);
             }

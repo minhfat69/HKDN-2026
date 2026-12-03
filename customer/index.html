@@ -54,6 +54,7 @@
 
 <body>
 
+<a href="#main-content" class="skip-link">Bỏ qua đến nội dung chính</a>
 
 <!-- ==================================================
                     AMBIENT
@@ -76,7 +77,10 @@
 ================================================== -->
 
 <div id="qrModal"
-     class="qr-modal hidden">
+     class="qr-modal hidden"
+     role="dialog"
+     aria-modal="true"
+     aria-labelledby="qrModalTitle">
 
     <div class="qr-modal-overlay"></div>
 
@@ -87,7 +91,8 @@
         <button
             type="button"
             id="closeQrModal"
-            class="qr-close">
+            class="qr-close"
+            aria-label="Đóng hộp thoại quét QR">
 
             <i class="fa-solid fa-xmark"></i>
 
@@ -101,7 +106,7 @@
         </div>
 
 
-        <h2>
+        <h2 id="qrModalTitle">
             Quét mã QR tại bàn
         </h2>
 
@@ -164,7 +169,8 @@
                 <button
                     type="button"
                     id="qrLinkBtn"
-                    class="btn btn-primary">
+                    class="btn btn-primary"
+                    aria-label="Xác nhận link QR và mở thực đơn">
 
                     <i class="fa-solid fa-arrow-right"></i>
 
@@ -190,6 +196,7 @@
                         HERO
 ================================================== -->
 
+<main id="main-content">
 <section class="hero">
 
 
@@ -406,7 +413,11 @@
 
             <img
                 src="./assets/images/about.jpg"
-                alt="FutureSuShi">
+                alt="Không gian và đầu bếp FutureSuShi"
+                width="640"
+                height="426"
+                loading="lazy"
+                decoding="async">
 
         </div>
 
@@ -476,7 +487,11 @@
 
             <img
                 src="./assets/images/sushi1.png"
-                alt="Sushi Cá Hồi">
+                alt="Sushi Cá Hồi"
+                width="320"
+                height="210"
+                loading="lazy"
+                decoding="async">
 
 
             <h3>
@@ -495,7 +510,11 @@
 
             <img
                 src="./assets/images/sashimi.png"
-                alt="Sashimi Tổng Hợp">
+                alt="Sashimi Tổng Hợp"
+                width="320"
+                height="210"
+                loading="lazy"
+                decoding="async">
 
 
             <h3>
@@ -514,7 +533,11 @@
 
             <img
                 src="./assets/images/udon.png"
-                alt="Mì Udon">
+                alt="Mì Udon"
+                width="320"
+                height="210"
+                loading="lazy"
+                decoding="async">
 
 
             <h3>
@@ -533,7 +556,11 @@
 
             <img
                 src="./assets/images/donburi.png"
-                alt="Donburi Bò">
+                alt="Donburi Bò"
+                width="320"
+                height="210"
+                loading="lazy"
+                decoding="async">
 
 
             <h3>
@@ -591,6 +618,7 @@
     </div>
 
 </section>
+</main>
 
 
 <!-- ==================================================
@@ -611,7 +639,10 @@
 
                 <img
                     src="./assets/logo.png"
-                    alt="FutureSuShi">
+                    alt="FutureSuShi"
+                    width="60"
+                    height="60"
+                    loading="lazy">
 
                 <span>
                     FutureSuShi
@@ -630,19 +661,19 @@
 
             <div class="footer-social">
 
-                <a href="#">
+                <a href="contact.html" aria-label="Facebook FutureSuShi" title="Facebook FutureSuShi">
                     <i class="fab fa-facebook-f"></i>
                 </a>
 
-                <a href="#">
+                <a href="contact.html" aria-label="Instagram FutureSuShi" title="Instagram FutureSuShi">
                     <i class="fab fa-instagram"></i>
                 </a>
 
-                <a href="#">
+                <a href="contact.html" aria-label="TikTok FutureSuShi" title="TikTok FutureSuShi">
                     <i class="fab fa-tiktok"></i>
                 </a>
 
-                <a href="#">
+                <a href="contact.html" aria-label="YouTube FutureSuShi" title="YouTube FutureSuShi">
                     <i class="fab fa-youtube"></i>
                 </a>
 
@@ -670,7 +701,7 @@
 
 
                 <li>
-                    <a href="#qr-section">
+                    <a href="#open-qr" id="footerQrLink">
                         Quét QR để xem thực đơn
                     </a>
                 </li>
@@ -783,7 +814,7 @@
                         SCRIPT
 ================================================== -->
 
-<script src="https://unpkg.com/html5-qrcode"></script>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
 
 <script src="./js/app.js"></script>
 

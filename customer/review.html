@@ -120,13 +120,13 @@ Chúng tôi luôn lắng nghe ý kiến của khách hàng.
 
 <div class="rating-box">
 
-    <label>
+    <label id="ratingLabel">
 
         Đánh giá của bạn
 
     </label>
 
-    <div class="stars" id="starRating">
+    <div class="stars" id="starRating" role="radiogroup" aria-labelledby="ratingLabel">
 
         <i class="fa-regular fa-star" data-value="1"></i>
 
@@ -144,7 +144,7 @@ Chúng tôi luôn lắng nghe ý kiến của khách hàng.
 
 <div class="field">
 
-    <label>
+    <label for="reviewTitle">
 
         Tiêu đề
 
@@ -162,7 +162,7 @@ Chúng tôi luôn lắng nghe ý kiến của khách hàng.
 
 <div class="field">
 
-    <label>
+    <label for="reviewContent">
 
         Nội dung
 

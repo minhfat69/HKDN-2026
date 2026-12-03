@@ -1,114 +1,293 @@
+/*==================================================
+        RESPONSIVE SYSTEM (320px -> 1440px)
+   Fixes: MP-01, MP-02, MP-03, MP-04, MP-09, Lỗi 4
+==================================================*/
 
-@media(max-width:1200px){
-
-.container{
-
-width:95%;
-
+@media (max-width: 1200px) {
+    .container {
+        width: 95%;
+    }
+    .header {
+        padding: 0 28px;
+    }
+    .header nav {
+        gap: 20px;
+    }
 }
 
+@media (max-width: 992px) {
+    .header {
+        padding: 0 18px;
+        height: 72px;
+        gap: 10px;
+    }
+
+    .logo img {
+        width: 42px;
+        height: 42px;
+    }
+
+    .logo span {
+        font-size: 21px;
+    }
+
+    .logo span::after {
+        margin-top: 5px;
+        width: 32px;
+    }
+
+    /* MP-01: Mobile navigation drawer + hamburger button */
+    .menu-toggle {
+        display: inline-flex !important;
+        align-items: center;
+        justify-content: center;
+        width: 40px;
+        height: 40px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.1);
+        color: #ffffff;
+        font-size: 20px;
+        cursor: pointer;
+        flex-shrink: 0;
+    }
+
+    .header nav {
+        display: none;
+        position: fixed;
+        top: 72px;
+        left: 0;
+        right: 0;
+        background: rgba(15, 15, 16, 0.98);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0;
+        padding: 12px 18px 18px;
+        box-shadow: 0 16px 36px rgba(0, 0, 0, 0.55);
+        z-index: 998;
+    }
+
+    .header nav.mobile-open {
+        display: flex !important;
+    }
+
+    .header nav a {
+        padding: 12px 14px;
+        border-radius: 10px;
+        font-size: 15px;
+    }
+
+    .header nav a:hover {
+        background: rgba(255, 255, 255, 0.06);
+    }
+
+    .header nav a::after {
+        display: none;
+    }
+
+    .user-box {
+        gap: 8px;
+        min-width: 0;
+        flex-shrink: 1;
+    }
+
+    .user-box #username {
+        display: none;
+    }
+
+    .user-box i {
+        width: 36px;
+        height: 36px;
+        font-size: 14px;
+    }
+
+    .logout-btn {
+        padding: 8px 14px;
+        font-size: 13px;
+        white-space: nowrap;
+    }
+
+    /* MP-02: Hero 1 cột, height tự động, không đè mục kế tiếp */
+    .hero {
+        min-height: auto !important;
+        height: auto !important;
+        grid-template-columns: 1fr !important;
+        padding: 104px 5% 56px !important;
+        gap: 32px !important;
+    }
+
+    .hero-left,
+    .hero-right {
+        min-width: 0;
+        width: 100%;
+    }
+
+    .hero-title {
+        font-size: clamp(32px, 7vw, 52px) !important;
+        overflow-wrap: break-word;
+    }
+
+    .hero-desc {
+        font-size: 16px;
+        margin-bottom: 24px;
+    }
+
+    .hero-right img {
+        max-width: 100%;
+        height: auto;
+    }
+
+    .hero-card {
+        position: static;
+        margin-top: 12px;
+    }
+
+    /* MP-03 & MP-04: Responsive grids */
+    .feature-grid,
+    .best-grid,
+    .statistics {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 20px !important;
+    }
+
+    .about-home {
+        grid-template-columns: 1fr !important;
+        gap: 32px !important;
+    }
+
+    .gallery {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    }
+
+    .main-layout {
+        grid-template-columns: 1fr;
+    }
+
+    .products-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .footer-top {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 28px !important;
+    }
 }
 
-@media(max-width:992px){
+@media (max-width: 640px) {
+    .header {
+        padding: 0 12px;
+        height: 68px;
+    }
 
-.main-layout{
+    .header nav {
+        top: 68px;
+    }
 
-grid-template-columns:1fr;
+    .logo a {
+        gap: 8px;
+    }
 
+    .logo img {
+        width: 34px;
+        height: 34px;
+    }
+
+    .logo span {
+        font-size: 17px;
+    }
+
+    .user-box .points-header {
+        min-width: auto !important;
+        height: 34px !important;
+    }
+
+    .user-box .points-header #headerPoints {
+        font-size: 12px !important;
+    }
+
+    .logout-btn {
+        padding: 7px 11px;
+        font-size: 12px;
+    }
+
+    .section,
+    .feature {
+        padding: 56px 5% !important;
+    }
+
+    .section-title {
+        margin-bottom: 34px;
+    }
+
+    .section-title h2,
+    .about-content h2,
+    .cta h2 {
+        font-size: clamp(24px, 6.5vw, 34px) !important;
+        overflow-wrap: break-word;
+    }
+
+    .hero-title {
+        font-size: clamp(28px, 8vw, 40px) !important;
+    }
+
+    .hero-btn {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 12px;
+    }
+
+    .hero-btn .btn {
+        width: 100%;
+        min-width: 0;
+        text-align: center;
+    }
+
+    .feature-grid,
+    .best-grid,
+    .statistics,
+    .gallery,
+    .products-grid,
+    .footer-top {
+        grid-template-columns: 1fr !important;
+        gap: 18px !important;
+    }
+
+    .feature-card,
+    .about-content,
+    .about-image,
+    .footer-top > div {
+        min-width: 0;
+    }
+
+    .cta {
+        padding: 36px 20px;
+    }
+
+    .table-card {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+
+    .table-input {
+        width: 100%;
+    }
+
+    .table-input input {
+        flex: 1;
+    }
 }
 
-.header nav{
+@media (max-width: 380px) {
+    .logo span {
+        font-size: 15px;
+    }
 
-display:none;
+    .user-box .settings-link {
+        display: none;
+    }
 
-}
-
-.hero{
-
-height:75vh;
-
-}
-
-.products-grid{
-
-grid-template-columns:repeat(2,1fr);
-
-}
-
-}
-
-@media(max-width:768px){
-
-.hero{
-
-height:65vh;
-
-}
-
-.hero-overlay h1{
-
-font-size:46px;
-
-}
-
-.hero-overlay h2{
-
-font-size:24px;
-
-}
-
-.table-card{
-
-flex-direction:column;
-
-align-items:flex-start;
-
-}
-
-.table-input{
-
-width:100%;
-
-}
-
-.table-input input{
-
-flex:1;
-
-}
-
-.products-grid{
-
-grid-template-columns:1fr;
-
-}
-
-}
-
-@media(max-width:500px){
-
-.header{
-
-padding:0 18px;
-
-}
-
-.logo span{
-
-font-size:22px;
-
-}
-
-.hero-overlay h1{
-
-font-size:34px;
-
-}
-
-.hero-overlay p{
-
-display:none;
-
-}
-
+    .logout-btn {
+        padding: 6px 9px;
+        font-size: 11.5px;
+    }
 }

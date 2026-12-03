@@ -8,16 +8,44 @@ const stars = document.querySelectorAll("#starRating i");
 
 let rating = 5;
 
-stars.forEach(star => {
+stars.forEach((star, idx) => {
+    const val = Number(star.dataset.value || idx + 1);
+    star.setAttribute("role", "radio");
+    star.setAttribute("tabindex", val === rating ? "0" : "-1");
+    star.setAttribute("aria-label", `${val} sao`);
+    star.setAttribute("aria-checked", String(val === rating));
+
     star.addEventListener("click", () => {
-        rating = Number(star.dataset.value);
+        rating = val;
         updateStars();
+    });
+
+    // MP-12: Hỗ trợ chọn sao bằng bàn phím (Enter, Space, ArrowLeft/Right)
+    star.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            rating = val;
+            updateStars();
+        } else if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+            e.preventDefault();
+            rating = Math.min(5, rating + 1);
+            updateStars();
+            stars[rating - 1]?.focus();
+        } else if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+            e.preventDefault();
+            rating = Math.max(1, rating - 1);
+            updateStars();
+            stars[rating - 1]?.focus();
+        }
     });
 });
 
 function updateStars() {
     stars.forEach(star => {
-        if (Number(star.dataset.value) <= rating) {
+        const val = Number(star.dataset.value);
+        star.setAttribute("aria-checked", String(val === rating));
+        star.setAttribute("tabindex", val === rating ? "0" : "-1");
+        if (val <= rating) {
             star.classList.remove("fa-regular");
             star.classList.add("fa-solid");
             star.classList.add("active");
@@ -28,6 +56,7 @@ function updateStars() {
         }
     });
 }
+updateStars();
 
 function escapeReviewHtml(str) {
     return String(str ?? "")

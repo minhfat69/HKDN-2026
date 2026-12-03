@@ -300,6 +300,9 @@ const state = {
   loading: false,
   modal: null,
   toast: [],
+  aiForecast: null,
+  aiForecastLoading: false,
+  aiForecastScenario: '',
   data: {
     users: [],
     categories: [],
@@ -418,8 +421,75 @@ function redirectByRole(role) {
   return false;
 }
 
+let adminAutoRefreshTimer = null;
+let adminAutoRefreshBusy = false;
+let lastKnownMaxIds = { reservation: 0, order: 0, review: 0 };
+
+function captureMaxIds() {
+  const getMaxId = list => Array.isArray(list) && list.length
+    ? Math.max(...list.map(item => Number(item.id || 0)))
+    : 0;
+  return {
+    reservation: getMaxId(state.data.reservations),
+    order: getMaxId(state.data.orders),
+    review: getMaxId(state.data.reviews?.data || state.data.reviews)
+  };
+}
+
+function isUserInteractingWithForm() {
+  if (state.modal || state.loading || state.aiForecastLoading) return true;
+  const payModal = document.querySelector('#staff-payment-modal');
+  if (payModal && !payModal.classList.contains('hidden')) return true;
+  const active = document.activeElement;
+  if (active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)) return true;
+  return false;
+}
+
+function startAdminAutoRefresh() {
+  if (adminAutoRefreshTimer) clearInterval(adminAutoRefreshTimer);
+  lastKnownMaxIds = captureMaxIds();
+
+  adminAutoRefreshTimer = setInterval(async () => {
+    if (!state.token || document.hidden || adminAutoRefreshBusy || isUserInteractingWithForm()) return;
+    adminAutoRefreshBusy = true;
+    try {
+      const prev = { ...lastKnownMaxIds };
+      await loadAllData();
+      const next = captureMaxIds();
+
+      if (prev.reservation > 0 && next.reservation > prev.reservation) {
+        const newRes = (state.data.reservations || []).find(r => Number(r.id) === next.reservation);
+        toast('info', '🔔 Có khách đặt bàn mới!', `Đặt bàn #${next.reservation}${newRes?.customerName ? ` — ${newRes.customerName}` : ''} (${newRes?.guestCount || newRes?.number_of_guests || 2} khách).`);
+      }
+      if (prev.order > 0 && next.order > prev.order) {
+        toast('info', '🔔 Có đơn hàng mới!', `Đơn hàng #${next.order} vừa được gửi lên hệ thống.`);
+      }
+      if (prev.review > 0 && next.review > prev.review) {
+        toast('info', '⭐ Có đánh giá mới!', `Khách hàng vừa gửi đánh giá #${next.review}.`);
+      }
+
+      lastKnownMaxIds = next;
+      if (!isUserInteractingWithForm()) {
+        render();
+      }
+    } catch (_) {
+      // Bỏ qua lỗi mạng tạm thời trong background sync
+    } finally {
+      adminAutoRefreshBusy = false;
+    }
+  }, 8000);
+}
+
+function stopAdminAutoRefresh() {
+  if (adminAutoRefreshTimer) {
+    clearInterval(adminAutoRefreshTimer);
+    adminAutoRefreshTimer = null;
+  }
+}
+
 async function boot() {
   if (!state.token) {
+    stopAdminAutoRefresh();
     render();
     return;
   }
@@ -447,6 +517,7 @@ async function boot() {
       render();
       return;
     }
+    startAdminAutoRefresh();
     render();
   } catch (error) {
     handleAuthError(error);
@@ -516,6 +587,7 @@ async function loadAllData() {
 }
 
 function clearAuth() {
+  stopAdminAutoRefresh();
   state.token = '';
   state.user = null;
   localStorage.removeItem(TOKEN_KEY);
@@ -548,8 +620,9 @@ function render() {
   }
 
   const role = String(state.user?.role || '').toUpperCase();
-  if (!['ADMIN', 'STAFF'].includes(role)) {
+  if (!['ADMIN', 'STAFF', 'HOST', 'KITCHEN'].includes(role)) {
     app.innerHTML = renderNonAdmin();
+    bindGlobalEvents();
     renderToasts();
     return;
   }
@@ -566,8 +639,12 @@ function render() {
     };
   }
 
-  const sidebarSections = role === 'ADMIN'
-    ? [
+  // Phân quyền Sidebar & Dashboard riêng biệt cho từng Role (ADMIN / STAFF / HOST / KITCHEN)
+  const ROLE_DASHBOARD_CONFIG = {
+    ADMIN: {
+      defaultView: 'overview',
+      subtitle: 'Quản trị toàn hệ thống (ADMIN)',
+      sections: [
         ['Tổng quan', ['overview']],
         ['Quản lý thực đơn', ['products', 'categories']],
         ['Quản lý Kho & Tồn kho', ['inventory']],
@@ -576,14 +653,41 @@ function render() {
         ['Khách hàng & Đánh giá', ['users', 'reviews']],
         ['Báo cáo & P&L', ['stats']]
       ]
-    : [
+    },
+    STAFF: {
+      defaultView: 'orders',
+      subtitle: 'Thu ngân & Phục vụ POS (STAFF)',
+      sections: [
         ['Tổng quan', ['overview']],
-        ['Quản lý thực đơn', ['products', 'categories']],
-        ['Quản lý Kho & Tồn kho', ['inventory']],
-        ['Phục vụ, Đặt bàn & Bếp KDS', ['tables', 'reservations', 'orders', 'kitchen']],
-        ['Thanh toán & Thu ngân', ['payments', 'shifts', 'vouchers']],
+        ['Phục vụ & Đặt bàn', ['tables', 'reservations', 'orders']],
+        ['Thanh toán & Ca thu ngân', ['payments', 'shifts', 'vouchers']],
         ['Khách hàng & Đánh giá', ['users', 'reviews']]
-      ];
+      ]
+    },
+    HOST: {
+      defaultView: 'reservations',
+      subtitle: 'Lễ tân Sảnh & Xếp bàn (HOST)',
+      sections: [
+        ['Lễ tân & Điều phối bàn', ['reservations', 'tables']],
+        ['Tra cứu khách hàng', ['users']]
+      ]
+    },
+    KITCHEN: {
+      defaultView: 'kitchen',
+      subtitle: 'Bộ phận Bếp KDS (KITCHEN)',
+      sections: [
+        ['Chế biến & Hủy món', ['kitchen']],
+        ['Báo hết món & Kho bếp', ['products', 'inventory']]
+      ]
+    }
+  };
+
+  const roleCfg = ROLE_DASHBOARD_CONFIG[role] || ROLE_DASHBOARD_CONFIG.STAFF;
+  const sidebarSections = roleCfg.sections;
+  const allowedViews = sidebarSections.flatMap(([, views]) => views);
+  if (!allowedViews.includes(state.activeView)) {
+    state.activeView = roleCfg.defaultView;
+  }
 
   app.innerHTML = `
     <div class="admin-new-shell">
@@ -595,7 +699,7 @@ function render() {
             </div>
             <div>
               <h1 class="admin-brand-title">FutureSushi</h1>
-              <p class="admin-brand-subtitle">Hệ Thống Quản Lý</p>
+              <p class="admin-brand-subtitle">${escapeHtml(roleCfg.subtitle)}</p>
             </div>
           </div>
           <div class="admin-system-status">
@@ -636,7 +740,9 @@ function render() {
           </div>
 
           <div class="admin-topbar-right">
-            <div class="admin-live-clock">
+            <div class="admin-live-clock" title="Dashboard tự động đồng bộ dữ liệu mới mỗi 8 giây (không cần nhấn F5)">
+              <span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:#22c55e; margin-right:5px;"></span>
+              <span style="font-size:0.78rem; color:#15803d; font-weight:700; margin-right:6px;">Live</span>
               <i class="fa-regular fa-clock"></i>
               <span>${new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}</span>
             </div>
@@ -694,10 +800,15 @@ function renderNonAdmin() {
           <i class="fa-solid fa-triangle-exclamation"></i>
         </div>
         <h1 class="auth-title">Tài khoản không đủ quyền</h1>
-        <p class="auth-copy">Trang này chỉ mở cho tài khoản có vai trò <strong>ADMIN</strong> hoặc <strong>STAFF</strong>. Vui lòng đăng nhập lại bằng tài khoản phù hợp.</p>
-        <button class="btn btn-primary btn-login-submit" data-action="logout" style="margin-top:1.2rem;">
-          <i class="fa-solid fa-right-from-bracket"></i> Đăng xuất tài khoản
-        </button>
+        <p class="auth-copy">Trang quản trị chỉ mở cho tài khoản nhân sự có vai trò <strong>ADMIN</strong>, <strong>STAFF</strong>, <strong>HOST</strong> hoặc <strong>KITCHEN</strong>. Khách hàng vui lòng quay về trang đặt món.</p>
+        <div style="display:flex; gap:0.75rem; justify-content:center; margin-top:1.2rem; flex-wrap:wrap">
+          <a href="/customer/index.html" class="btn btn-secondary">
+            <i class="fa-solid fa-house"></i> Về trang Khách hàng
+          </a>
+          <button class="btn btn-primary btn-login-submit" data-action="logout">
+            <i class="fa-solid fa-right-from-bracket"></i> Đăng xuất tài khoản
+          </button>
+        </div>
       </section>
     </div>
   `;
@@ -1253,32 +1364,104 @@ function renderStats() {
           </div>
         </div>
 
-        <div style="margin-top:1.25rem">
-          <h4 style="margin:0 0 0.7rem; font-size:0.95rem; color:#0f172a"><i class="fa-solid fa-wand-magic-sparkles" style="color:#7c3aed"></i> Dự báo món ăn bán chạy ngày mai (+15%) & Nhắc nhở kho chuẩn bị nguyên liệu</h4>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Món ăn</th>
-                  <th>Số lượng đã bán</th>
-                  <th>Doanh thu món</th>
-                  <th>Dự báo ngày mai (+15%)</th>
-                  <th>Khuyến nghị chuẩn bị kho</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${forecastList.length ? forecastList.map(d => `
-                  <tr>
-                    <td><strong>${escapeHtml(d.name)}</strong></td>
-                    <td>${formatNumber(d.soldQty)} phần</td>
-                    <td><strong style="color:#2563eb">${formatCurrency(d.revenue)}</strong></td>
-                    <td><span class="badge-inline" style="background:#dcfce7; color:#15803d; font-weight:800">${formatNumber(d.forecastTomorrowQty)} phần</span></td>
-                    <td>${escapeHtml(d.prepRecommendation)}</td>
-                  </tr>
-                `).join('') : `<tr><td colspan="5" style="text-align:center; color:#64748b; padding:1rem">Chưa có dữ liệu đơn hoàn thành để dự báo.</td></tr>`}
-              </tbody>
-            </table>
+        <div style="margin-top:1.25rem; padding:1rem; border-radius:14px; background:linear-gradient(135deg, #f5f3ff 0%, #eff6ff 100%); border:1px solid #ddd6fe;">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:1rem; flex-wrap:wrap; margin-bottom:0.85rem;">
+            <div>
+              <h4 style="margin:0 0 0.25rem; font-size:1rem; color:#4c1d95;">
+                <i class="fa-solid fa-wand-magic-sparkles" style="color:#7c3aed; margin-right:0.35rem"></i>
+                Trợ lý AI Dự báo món bán chạy ngày mai & Nhắc nhở kho nguyên liệu
+              </h4>
+              <p style="margin:0; font-size:0.82rem; color:#475569;">
+                Phân tích động bằng <strong>Gemini AI</strong> dựa trên lịch sử bán hàng, lịch đặt bàn ngày mai, tồn kho thực tế, hạn sử dụng FEFO và bối cảnh quản lý nhập (thay cho công thức cứng +15%).
+              </p>
+            </div>
+            ${state.aiForecast ? `
+              <span class="badge-inline" style="background:${state.aiForecast.provider === 'gemini' ? '#7c3aed' : '#475569'}; color:#fff; font-weight:700;">
+                ${state.aiForecast.provider === 'gemini' ? '✨ Gemini AI Live' : '⚙️ Dữ liệu hệ thống'}
+              </span>
+            ` : ''}
           </div>
+
+          <div style="display:flex; gap:0.6rem; flex-wrap:wrap; margin-bottom:1rem;">
+            <input id="aiForecastScenario" type="text" value="${escapeHtml(state.aiForecastScenario || '')}" placeholder="Nhập bối cảnh ngày mai (VD: Cuối tuần, dự báo trời mưa, có đoàn đặt tiệc 20 người, chạy ưu đãi Ramen...)" style="flex:1; min-width:260px; padding:0.6rem 0.85rem; border-radius:10px; border:1px solid #c4b5fd; background:#fff; font-size:0.86rem;" />
+            <button type="button" class="btn btn-primary" data-action="run-ai-forecast" ${state.aiForecastLoading ? 'disabled' : ''} style="background:#7c3aed; border-color:#7c3aed; white-space:nowrap;">
+              <i class="fa-solid ${state.aiForecastLoading ? 'fa-spinner fa-spin' : 'fa-robot'}" style="margin-right:0.4rem"></i>
+              ${state.aiForecastLoading ? 'AI đang phân tích dữ liệu...' : 'Dự báo bằng AI Gemini'}
+            </button>
+          </div>
+
+          ${state.aiForecast?.forecast ? `
+            <div style="background:#fff; border:1px solid #e2e8f0; border-radius:12px; padding:0.9rem 1rem; margin-bottom:0.9rem;">
+              <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:0.5rem; font-size:0.8rem; color:#64748b; margin-bottom:0.4rem;">
+                <span>📅 <strong>Ngày dự báo:</strong> ${escapeHtml(state.aiForecast.forecast.tomorrowLabel || '')}</span>
+                <span>🍽️ <strong>Đặt bàn ngày mai:</strong> ${formatNumber(state.aiForecast.forecast.tomorrowReservationsCount || 0)} bàn (${formatNumber(state.aiForecast.forecast.tomorrowBookedGuests || 0)} khách)</span>
+              </div>
+              <div style="font-size:0.88rem; color:#1e293b; line-height:1.55;">
+                <strong>🧠 Nhận định của AI:</strong> ${escapeHtml(state.aiForecast.forecast.summary || '')}
+              </div>
+            </div>
+
+            ${Array.isArray(state.aiForecast.forecast.inventoryAlerts) && state.aiForecast.forecast.inventoryAlerts.length ? `
+              <div style="background:#fffbeb; border:1px solid #fde68a; border-radius:12px; padding:0.8rem 1rem; margin-bottom:0.9rem;">
+                <div style="font-weight:700; font-size:0.86rem; color:#92400e; margin-bottom:0.35rem;">
+                  <i class="fa-solid fa-warehouse" style="margin-right:0.35rem"></i>Nhắc nhở kho chuẩn bị nguyên liệu cho sáng mai:
+                </div>
+                <ul style="margin:0; padding-left:1.2rem; display:grid; gap:0.25rem; font-size:0.84rem; color:#78350f;">
+                  ${state.aiForecast.forecast.inventoryAlerts.map(a => `<li>${escapeHtml(a)}</li>`).join('')}
+                </ul>
+              </div>
+            ` : ''}
+
+            <div class="table-wrap" style="background:#fff; border-radius:12px;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Món ăn</th>
+                    <th>Đã bán gần đây</th>
+                    <th>Tồn món hiện tại</th>
+                    <th>AI Dự báo ngày mai</th>
+                    <th>Xu hướng</th>
+                    <th>Khuyến nghị bếp & kho</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${(state.aiForecast.forecast.dishes || []).length ? state.aiForecast.forecast.dishes.map(d => `
+                    <tr>
+                      <td><strong>${escapeHtml(d.name)}</strong></td>
+                      <td>${formatNumber(d.soldQty || 0)} phần</td>
+                      <td>${formatNumber(d.currentStock ?? 0)} phần</td>
+                      <td><span class="badge-inline" style="background:#ede9fe; color:#6d28d9; font-weight:800">${formatNumber(d.predictedQty || 0)} phần</span></td>
+                      <td><span class="badge-inline" style="background:#dcfce7; color:#15803d; font-weight:700">${escapeHtml(d.trendLabel || 'Động')}</span></td>
+                      <td>${escapeHtml(d.prepNote || '')}</td>
+                    </tr>
+                  `).join('') : `<tr><td colspan="6" style="text-align:center; color:#64748b; padding:1rem">Chưa có đủ dữ liệu đơn hàng để AI dự báo chi tiết.</td></tr>`}
+                </tbody>
+              </table>
+            </div>
+          ` : `
+            <div class="table-wrap" style="background:#fff; border-radius:12px;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Món ăn bán chạy (Dữ liệu cơ sở)</th>
+                    <th>Số lượng đã bán</th>
+                    <th>Doanh thu món</th>
+                    <th>Gợi ý</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${forecastList.length ? forecastList.map(d => `
+                    <tr>
+                      <td><strong>${escapeHtml(d.name)}</strong></td>
+                      <td>${formatNumber(d.soldQty)} phần</td>
+                      <td><strong style="color:#2563eb">${formatCurrency(d.revenue)}</strong></td>
+                      <td style="color:#64748b; font-size:0.82rem;">Bấm <strong>"Dự báo bằng AI Gemini"</strong> bên trên để nhận con số dự báo chính xác theo bối cảnh ngày mai.</td>
+                    </tr>
+                  `).join('') : `<tr><td colspan="4" style="text-align:center; color:#64748b; padding:1rem">Chưa có dữ liệu đơn hoàn thành để dự báo.</td></tr>`}
+                </tbody>
+              </table>
+            </div>
+          `}
         </div>
       </article>
 
@@ -3561,6 +3744,26 @@ function bindGlobalEvents() {
           state.loading = false;
           render();
           break;
+        case 'run-ai-forecast': {
+          const scenarioInput = app.querySelector('#aiForecastScenario');
+          state.aiForecastScenario = scenarioInput ? scenarioInput.value.trim() : state.aiForecastScenario;
+          state.aiForecastLoading = true;
+          render();
+          try {
+            const res = await api('/api/chatbot/admin-forecast', {
+              method: 'POST',
+              body: JSON.stringify({ scenario: state.aiForecastScenario })
+            });
+            state.aiForecast = res;
+            toast('success', 'Dự báo AI hoàn tất', res.provider === 'gemini' ? 'Đã phân tích bằng Gemini AI theo dữ liệu thực tế.' : 'Đã tạo dự báo động từ dữ liệu hệ thống.');
+          } catch (err) {
+            toast('error', 'Lỗi dự báo AI', err.message || 'Không thể kết nối AI lúc này.');
+          } finally {
+            state.aiForecastLoading = false;
+            render();
+          }
+          break;
+        }
         case 'reservation-confirm':
           await simpleAction(`/api/reservations/${id}/confirm`, { method: 'PUT' }, 'Đã xác nhận đặt bàn thành công');
           break;

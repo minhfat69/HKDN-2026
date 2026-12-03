@@ -9,8 +9,11 @@ const registerTab = document.getElementById("registerTab");
 const loginBox = document.getElementById("loginBox");
 const registerBox = document.getElementById("registerBox");
 
-loginTab.onclick = showLogin;
-registerTab.onclick = showRegister;
+const loginForm = document.getElementById("loginForm");
+const registerForm = document.getElementById("registerForm");
+
+if (loginTab) loginTab.onclick = showLogin;
+if (registerTab) registerTab.onclick = showRegister;
 
 
 /*==================================================

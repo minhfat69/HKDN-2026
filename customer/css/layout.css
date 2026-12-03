@@ -160,13 +160,13 @@
 
 .header nav a:hover{
 
-    color:var(--accent);
+    color:#ff6b6b;
 
 }
 
 .header nav a.active{
 
-    color:var(--accent);
+    color:#ff6b6b;
 
 }
 
@@ -184,7 +184,7 @@
 
     height:2px;
 
-    background:var(--accent);
+    background:#ff6b6b;
 
     transition:.25s;
 

@@ -21,31 +21,42 @@ const qrLinkBtn =
 
 let html5QrCode = null;
 let qrScanning = false;
+let qrStarting = false;
 let qrProcessing = false;
+let qrOpenTimer = null;
+let lastQrTrigger = null;
 
 
 /*==================================================
                 OPEN QR MODAL
 ==================================================*/
 
-function openQrScanner() {
+function openQrScanner(triggerEl) {
 
     if (!qrModal) return;
 
-    qrModal.classList.remove("hidden");
+    // Tránh khởi tạo trùng khi đang mở hoặc đang bật camera (MP-08)
+    if (!qrModal.classList.contains("hidden") && (qrScanning || qrStarting)) {
+        return;
+    }
 
+    lastQrTrigger = triggerEl || document.activeElement;
+    qrModal.classList.remove("hidden");
     qrProcessing = false;
 
-    setQrStatus(
-        "Đang mở camera...",
-        "loading"
-    );
+    setQrStatus("Đang mở camera...", "loading");
 
-    setTimeout(() => {
+    // Chuyển focus vào nút đóng bên trong dialog (MP-06)
+    if (closeQrModal) {
+        setTimeout(() => closeQrModal.focus(), 30);
+    }
 
-        startQrScanner();
-
-    }, 200);
+    clearTimeout(qrOpenTimer);
+    qrOpenTimer = setTimeout(() => {
+        if (!qrModal.classList.contains("hidden")) {
+            startQrScanner();
+        }
+    }, 180);
 
 }
 
@@ -58,9 +69,15 @@ async function closeQrScanner() {
 
     if (!qrModal) return;
 
+    clearTimeout(qrOpenTimer);
     await stopQrScanner();
 
     qrModal.classList.add("hidden");
+
+    if (lastQrTrigger && typeof lastQrTrigger.focus === "function") {
+        lastQrTrigger.focus();
+    }
+    lastQrTrigger = null;
 
 }
 
@@ -541,70 +558,33 @@ async function stopQrScanner() {
 
 
 /*==================================================
-                EVENTS
+                KEYBOARD A11Y (ESC & FOCUS TRAP)
 ==================================================*/
+document.addEventListener("keydown", function (e) {
+    if (!qrModal || qrModal.classList.contains("hidden")) return;
 
-if (scanQrNav) {
+    if (e.key === "Escape") {
+        e.preventDefault();
+        closeQrScanner();
+        return;
+    }
 
-    scanQrNav.addEventListener(
-        "click",
-        function (e) {
-
+    if (e.key === "Tab") {
+        const focusables = qrModal.querySelectorAll(
+            'button:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])'
+        );
+        if (!focusables.length) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
             e.preventDefault();
-
-            openQrScanner();
-
+            last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault();
+            first.focus();
         }
-    );
-
-}
-
-if (openQrBtn) {
-
-    openQrBtn.addEventListener(
-        "click",
-        function () {
-
-            openQrScanner();
-
-        }
-    );
-
-}
-
-
-if (closeQrModal) {
-
-    closeQrModal.addEventListener(
-        "click",
-        function () {
-
-            closeQrScanner();
-
-        }
-    );
-
-}
-
-
-const qrOverlay =
-    document.querySelector(
-        ".qr-modal-overlay"
-    );
-
-
-if (qrOverlay) {
-
-    qrOverlay.addEventListener(
-        "click",
-        function () {
-
-            closeQrScanner();
-
-        }
-    );
-
-}
+    }
+});
 
 
 /*==================================================

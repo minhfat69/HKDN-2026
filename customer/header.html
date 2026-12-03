@@ -26,7 +26,7 @@
                         MENU
     ==================================================-->
 
-    <nav>
+    <nav id="mainNav" aria-label="Điều hướng chính">
 
         <a href="index.html">
             Trang chủ
@@ -110,6 +110,8 @@
         <a
             href="setting.html"
             class="settings-link"
+            aria-label="Cài đặt tài khoản"
+            title="Cài đặt tài khoản"
         >
 
             <span class="settings-icon">
@@ -132,6 +134,18 @@
             Đăng nhập
 
         </a>
+
+        <!-- MOBILE HAMBURGER BUTTON (MP-01) -->
+        <button
+            type="button"
+            id="mobileMenuToggle"
+            class="menu-toggle"
+            aria-label="Mở menu điều hướng"
+            aria-expanded="false"
+            aria-controls="mainNav"
+        >
+            <i class="fa-solid fa-bars"></i>
+        </button>
 
     </div>
 

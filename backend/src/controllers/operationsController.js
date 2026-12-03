@@ -89,12 +89,59 @@ exports.lookupMemberByPhone = async (req, res) => {
     }
 };
 
+const TIER_RANK = { ALL: -1, GUEST: -1, MEMBER: 0, SILVER: 1, GOLD: 2, VIP: 3 };
+const TIER_LABEL = {
+    ALL: 'Tất cả khách hàng',
+    GUEST: 'Khách vãng lai',
+    MEMBER: 'Thành viên (MEMBER)',
+    SILVER: 'Hạng Bạc (SILVER)',
+    GOLD: 'Hạng Vàng (GOLD)',
+    VIP: 'Hạng VIP'
+};
+
+function getVoucherTierRule(voucherCode) {
+    const code = String(voucherCode || '').trim().toUpperCase();
+    if (code.startsWith('VIP')) {
+        return {
+            requiredTier: 'VIP',
+            tierNote: 'Chỉ dành cho hạng VIP (≥ 100.000 điểm)'
+        };
+    }
+    if (code.startsWith('GOLD')) {
+        return {
+            requiredTier: 'GOLD',
+            tierNote: 'Dành cho hạng GOLD trở lên (≥ 40.000 điểm)'
+        };
+    }
+    if (code.startsWith('SILVER') || code === 'SUSHI50K') {
+        return {
+            requiredTier: 'SILVER',
+            tierNote: 'Dành cho hạng SILVER trở lên (≥ 10.000 điểm)'
+        };
+    }
+    return {
+        requiredTier: 'ALL',
+        tierNote: 'Áp dụng cho tất cả khách hàng'
+    };
+}
+
+function isTierEligibleForVoucher(userTier, requiredTier) {
+    if (!requiredTier || requiredTier === 'ALL') return true;
+    const userRank = TIER_RANK[String(userTier || 'GUEST').toUpperCase()] ?? -1;
+    const reqRank = TIER_RANK[String(requiredTier).toUpperCase()] ?? -1;
+    return userRank >= reqRank;
+}
+
+exports.getVoucherTierRule = getVoucherTierRule;
+exports.isTierEligibleForVoucher = isTierEligibleForVoucher;
+exports.TIER_LABEL = TIER_LABEL;
+
 exports.previewDiscount = async (req, res) => {
     try {
         const { subtotal, voucherCode, user_id, phone } = req.body;
         const amount = Number(subtotal || 0);
         let tierDiscount = 0;
-        let tierName = 'MEMBER';
+        let tierName = 'GUEST';
         let memberInfo = null;
 
         let user = null;
@@ -119,10 +166,19 @@ exports.previewDiscount = async (req, res) => {
         let voucherDiscount = 0;
         let appliedVoucher = null;
         if (voucherCode) {
-            const v = await Voucher.findOne({ where: { code: voucherCode.trim().toUpperCase(), isActive: true } });
+            const cleanCode = voucherCode.trim().toUpperCase();
+            const v = await Voucher.findOne({ where: { code: cleanCode, isActive: true } });
             if (!v) return res.status(404).json({ message: 'Mã giảm giá không tồn tại hoặc đã ngừng hoạt động' });
             if (v.expiredAt && new Date(v.expiredAt) < new Date()) return res.status(400).json({ message: 'Mã giảm giá đã hết hạn' });
             if (v.usageLimit > 0 && v.usedCount >= v.usageLimit) return res.status(400).json({ message: 'Mã giảm giá đã hết lượt sử dụng' });
+
+            const tierRule = getVoucherTierRule(v.code);
+            if (!isTierEligibleForVoucher(tierName, tierRule.requiredTier)) {
+                return res.status(400).json({
+                    message: `Mã ${v.code} ${tierRule.tierNote.toLowerCase()}. Hạng hiện tại của bạn: ${TIER_LABEL[tierName] || tierName}.`
+                });
+            }
+
             if (amount < Number(v.minOrderValue || 0)) return res.status(400).json({ message: `Đơn tối thiểu ${Number(v.minOrderValue).toLocaleString('vi-VN')}đ để dùng mã này` });
 
             if (v.discountType === 'PERCENT') {
@@ -131,14 +187,21 @@ exports.previewDiscount = async (req, res) => {
             } else {
                 voucherDiscount = Number(v.discountValue);
             }
-            appliedVoucher = { id: v.id, code: v.code, discountType: v.discountType, discountValue: v.discountValue };
+            appliedVoucher = {
+                id: v.id,
+                code: v.code,
+                discountType: v.discountType,
+                discountValue: v.discountValue,
+                requiredTier: tierRule.requiredTier,
+                tierNote: tierRule.tierNote
+            };
         }
 
         const totalDiscount = tierDiscount + voucherDiscount;
         const vatAmount = Math.round(Math.max(0, amount - totalDiscount) * 0.08);
         const finalPrice = Math.max(0, amount - totalDiscount);
 
-        res.json({ subtotal: amount, tierName, tierDiscount, voucherDiscount, totalDiscount, vatAmount, finalPrice, memberInfo, appliedVoucher });
+        res.json({ subtotal: amount, tierName: user ? tierName : 'MEMBER', tierDiscount, voucherDiscount, totalDiscount, vatAmount, finalPrice, memberInfo, appliedVoucher });
     } catch (err) {
         res.status(500).json({ message: err.message });
     }
@@ -146,7 +209,12 @@ exports.previewDiscount = async (req, res) => {
 
 exports.getAllVouchers = async (req, res) => {
     const list = await Voucher.findAll({ order: [['id', 'DESC']] });
-    res.json(list);
+    const enriched = list.map(v => {
+        const plain = typeof v.toJSON === 'function' ? v.toJSON() : v;
+        const rule = getVoucherTierRule(plain.code);
+        return { ...plain, requiredTier: rule.requiredTier, tierNote: rule.tierNote };
+    });
+    res.json(enriched);
 };
 
 exports.createVoucher = async (req, res) => {
