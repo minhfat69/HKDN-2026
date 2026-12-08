@@ -3,6 +3,7 @@ const router = express.Router();
 const reservationController = require('../controllers/reservationController');
 const { verifyToken, optionalVerifyToken, isHostOrStaffOrAdmin } = require('../middlewares/authMiddleware');
 
+router.get('/available-tables', reservationController.getAvailableTablesForSlot);
 router.get('/my-reservations', verifyToken, reservationController.getMyReservations);
 
 router.post('/', optionalVerifyToken, reservationController.createReservation);

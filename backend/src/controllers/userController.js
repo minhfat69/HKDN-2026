@@ -158,6 +158,11 @@ const updateUser = async (req, res) => {
             if (req.body.status !== undefined) updateData.status = req.body.status;
             if (req.body.tier !== undefined && req.body.tier !== '') updateData.tier = req.body.tier;
             if (req.body.pinCode !== undefined) updateData.pinCode = req.body.pinCode;
+            // Chỉ đổi mật khẩu khi Admin chủ động nhập mật khẩu mới; bỏ trống thì giữ nguyên mật khẩu cũ
+            if (req.body.password !== undefined && String(req.body.password).trim() !== '') {
+                const salt = await bcrypt.genSalt(10);
+                updateData.password = await bcrypt.hash(String(req.body.password).trim(), salt);
+            }
         } else {
             // Non-admin roles (e.g. STAFF) can ONLY update points, fullName, phone, avatar
             if (req.body.points !== undefined) updateData.points = Number(req.body.points);

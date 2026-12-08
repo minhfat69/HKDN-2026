@@ -6,6 +6,7 @@ let state = {
   tables: [],
   users: [],
   reservations: [],
+  cashierNotifications: [],
   orderFilter: 'ALL',
   reservationFilter: 'ALL',
   userSearchQuery: '',
@@ -388,7 +389,7 @@ function renderTablesGrid(tables) {
     if (st === 'CLEANING') stepIdx = 3;
 
     const qrCodeString = table.qrCode || `TABLE_${table.tableNumber}`;
-    const targetUrl = `${baseUrl}/customer/menu.html?qr=${encodeURIComponent(qrCodeString)}&table=${table.tableNumber}&tableId=${table.id}`;
+    const targetUrl = `${baseUrl}/customer/order.html?qr=${encodeURIComponent(qrCodeString)}&table=${table.tableNumber}&tableId=${table.id}`;
     const qrImageSrc = `https://api.qrserver.com/v1/create-qr-code/?size=350x350&data=${encodeURIComponent(targetUrl)}`;
 
     const orderItems = activeOrder?.OrderItems || [];
@@ -866,12 +867,98 @@ function renderMetrics(orders, tables, reservations) {
   const cleaning = tList.filter(t => String(t.calculatedStatus || t.status).toUpperCase() === 'CLEANING').length;
   const paidCount = oList.filter(o => String(o.paymentStatus).toUpperCase() === 'PAID').length;
 
+  if (document.querySelector('#metric-new')) document.querySelector('#metric-new').textContent = formatNumber(pending);
   if (document.querySelector('#metric-pending')) document.querySelector('#metric-pending').textContent = formatNumber(pending);
   if (document.querySelector('#metric-empty')) document.querySelector('#metric-empty').textContent = formatNumber(empty);
   if (document.querySelector('#metric-booked')) document.querySelector('#metric-booked').textContent = formatNumber(booked);
   if (document.querySelector('#metric-serving')) document.querySelector('#metric-serving').textContent = formatNumber(serving);
   if (document.querySelector('#metric-cleaning')) document.querySelector('#metric-cleaning').textContent = formatNumber(cleaning);
   if (document.querySelector('#metric-pay')) document.querySelector('#metric-pay').textContent = formatNumber(paidCount);
+}
+
+// Render Thông báo riêng cho bộ phận Thu ngân (Món đã nấu xong READY & Khách yêu cầu thanh toán)
+function renderCashierAlerts() {
+  const container = document.querySelector('#cashier-alert-strip');
+  if (!container) return;
+
+  const readyUnpaid = (state.orders || []).filter(o =>
+    String(o.status).toUpperCase() === 'READY' && String(o.paymentStatus).toUpperCase() !== 'PAID'
+  );
+  const payNotis = Array.isArray(state.cashierNotifications) ? state.cashierNotifications : [];
+
+  if (readyUnpaid.length === 0 && payNotis.length === 0) {
+    container.innerHTML = '';
+    return;
+  }
+
+  let html = '';
+
+  payNotis.forEach(n => {
+    html += `
+      <div style="background:linear-gradient(90deg,#fef2f2,#fee2e2); border:1px solid #fca5a5; border-radius:14px; padding:0.85rem 1.15rem; display:flex; justify-content:space-between; align-items:center; gap:0.85rem; flex-wrap:wrap;">
+        <div style="display:flex; align-items:center; gap:0.75rem; flex:1; min-width:260px;">
+          <span style="background:#dc2626; color:#fff; width:36px; height:36px; border-radius:10px; display:grid; place-items:center; flex-shrink:0;"><i class="fa-solid fa-bell-concierge"></i></span>
+          <div>
+            <strong style="color:#991b1b; font-size:0.9rem; display:block;">${escapeHtml(n.title)}</strong>
+            <div style="font-size:0.82rem; color:#b91c1c;">${escapeHtml(n.content)}</div>
+          </div>
+        </div>
+        <button type="button" class="btn btn-secondary btn-small" data-action="dismiss-cashier-noti" data-id="${n.id}" style="font-weight:700;">
+          <i class="fa-solid fa-check"></i> Đã tiếp nhận
+        </button>
+      </div>
+    `;
+  });
+
+  readyUnpaid.forEach(o => {
+    const tInfo = getOrderTableInfo(o, state.tables);
+    const amount = o.finalPrice ?? o.totalPrice ?? 0;
+    const itemsCount = (o.OrderItems || []).reduce((s, i) => s + (i.quantity || 1), 0);
+    const customerName = o.User?.fullName || 'Khách tại bàn';
+    html += `
+      <div style="background:linear-gradient(90deg,#fefce8,#fef9c3); border:1px solid #fde047; border-radius:14px; padding:0.85rem 1.15rem; display:flex; justify-content:space-between; align-items:center; gap:0.85rem; flex-wrap:wrap;">
+        <div style="display:flex; align-items:center; gap:0.75rem; flex:1; min-width:260px;">
+          <span style="background:#ca8a04; color:#fff; width:36px; height:36px; border-radius:10px; display:grid; place-items:center; flex-shrink:0;"><i class="fa-solid fa-cash-register"></i></span>
+          <div>
+            <strong style="color:#854d0e; font-size:0.9rem; display:block;">🔔 Bếp đã làm xong Đơn #${o.id} (${escapeHtml(tInfo.label)}) — Sẵn sàng thu tiền!</strong>
+            <div style="font-size:0.82rem; color:#a16207;">Tổng cần thu: <strong>${formatCurrency(amount)}</strong> • ${itemsCount} món • Khách: ${escapeHtml(customerName)}</div>
+          </div>
+        </div>
+        <button type="button" class="btn btn-primary btn-small" data-action="open-checkout-modal" data-id="${o.id}" data-table="${tInfo.tableNumber || ''}" data-customer="${escapeHtml(customerName)}" data-amount="${amount}" data-items="${itemsCount}" data-status="${o.status}" style="background:#16a34a; font-weight:800;">
+          <i class="fa-solid fa-wallet"></i> Thu tiền ngay
+        </button>
+      </div>
+    `;
+  });
+
+  container.innerHTML = html;
+}
+
+function updateCashPaymentButtonState() {
+  const input = document.querySelector('#cash-given-input');
+  const changeEl = document.querySelector('#cash-change-text');
+  const confirmBtn = document.querySelector('#btn-confirm-cash-paid');
+  if (!input || !changeEl || !confirmBtn) return;
+
+  const raw = String(input.value || '').trim();
+  const needed = Number(state.checkoutAmount || 0);
+  if (raw === '') {
+    changeEl.textContent = 'Nhập tiền khách đưa...';
+    changeEl.style.color = '#64748b';
+    confirmBtn.disabled = true;
+    return;
+  }
+  const given = Number(raw);
+  if (!Number.isFinite(given) || given < needed) {
+    const shortage = Math.max(0, needed - (Number.isFinite(given) ? given : 0));
+    changeEl.textContent = `Còn thiếu ${formatCurrency(shortage)}`;
+    changeEl.style.color = '#dc2626';
+    confirmBtn.disabled = true;
+  } else {
+    changeEl.textContent = formatCurrency(given - needed);
+    changeEl.style.color = '#15803d';
+    confirmBtn.disabled = false;
+  }
 }
 
 // Open Staff Payment Checkout Modal
@@ -891,12 +978,13 @@ function openCheckoutModal(orderId, tableNumber, customerName, amount, itemsCoun
   if (document.querySelector('#payment-modal-items-count')) document.querySelector('#payment-modal-items-count').textContent = `${itemsCount || 0} món ăn trong đơn hàng`;
 
   if (document.querySelector('#cash-given-input')) document.querySelector('#cash-given-input').value = '';
-  if (document.querySelector('#cash-change-text')) document.querySelector('#cash-change-text').textContent = '0 ₫';
+  updateCashPaymentButtonState();
 
   // Default to Cash tab
   switchPaymentTab('cash');
 
   if (document.querySelector('#staff-payment-modal')) document.querySelector('#staff-payment-modal').classList.remove('hidden');
+  setTimeout(() => document.querySelector('#cash-given-input')?.focus(), 80);
 }
 
 function switchPaymentTab(tab) {
@@ -1044,15 +1132,30 @@ function bindGlobalActions() {
       return;
     }
 
-    // Open Checkout Modal
+    // Dismiss Cashier Payment Request Notification
+    const dismissNotiBtn = event.target.closest('[data-action="dismiss-cashier-noti"]');
+    if (dismissNotiBtn) {
+      const nid = dismissNotiBtn.dataset.id;
+      try {
+        await api(`/api/notifications/${nid}/read`, { method: 'PUT' });
+        await bootstrap();
+      } catch (err) {
+        alert(err.message || 'Không thể đánh dấu thông báo');
+      }
+      return;
+    }
+
+    // Open Checkout Modal (mở ngay tại chỗ, không điều hướng trang khác)
     const checkoutBtn = event.target.closest('[data-action="open-checkout-modal"]');
     if (checkoutBtn) {
+      event.preventDefault();
       const id = checkoutBtn.dataset.id;
       const tableNumber = checkoutBtn.dataset.table;
       const customerName = checkoutBtn.dataset.customer;
       const amount = checkoutBtn.dataset.amount;
       const itemsCount = checkoutBtn.dataset.items;
-      openCheckoutModal(id, tableNumber, customerName, amount, itemsCount);
+      const status = checkoutBtn.dataset.status || '';
+      openCheckoutModal(id, tableNumber, customerName, amount, itemsCount, status);
       return;
     }
 
@@ -1515,6 +1618,11 @@ function bindGlobalActions() {
     });
   }
 
+  const cashInput = document.querySelector('#cash-given-input');
+  if (cashInput) {
+    cashInput.addEventListener('input', updateCashPaymentButtonState);
+  }
+
   // Refresh CTA Button
   const refreshBtn = document.querySelector('#btn-refresh-staff');
   if (refreshBtn) {
@@ -1533,18 +1641,21 @@ function bindGlobalActions() {
 // Bootstrap Data Sync with Backend APIs
 async function bootstrap() {
   try {
-    const [orders, tables, users, reservations] = await Promise.all([
+    const [orders, tables, users, reservations, cashierNotis] = await Promise.all([
       api('/api/orders').catch(() => []),
       api('/api/tables').catch(() => []),
       api('/api/users').catch(() => []),
-      api('/api/reservations').catch(() => [])
+      api('/api/reservations').catch(() => []),
+      api('/api/notifications/role/STAFF').catch(() => [])
     ]);
 
     state.orders = Array.isArray(orders) ? orders : [];
     state.tables = Array.isArray(tables) ? tables : [];
     state.users = Array.isArray(users) ? users : [];
     state.reservations = Array.isArray(reservations) ? reservations : [];
+    state.cashierNotifications = Array.isArray(cashierNotis) ? cashierNotis : [];
 
+    renderCashierAlerts();
     renderMetrics(state.orders, state.tables, state.reservations);
     renderOrdersGrid(state.orders);
     renderTablesGrid(state.tables);

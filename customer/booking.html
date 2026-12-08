@@ -212,7 +212,7 @@ required>
 
 <label for="reservationTime">
 
-Giờ
+Giờ đến dùng bữa
 
 </label>
 
@@ -223,6 +223,24 @@ id="reservationTime"
 type="time"
 
 required>
+
+</div>
+
+<div class="field">
+
+<label for="bookingTableSelect">
+
+Chọn bàn mong muốn <span id="slotTableSummary" style="font-size:12px; color:#94a3b8; font-weight:400;"></span>
+
+</label>
+
+<select id="bookingTableSelect" required>
+    <option value="">-- Đang tải danh sách bàn theo khung giờ... --</option>
+</select>
+
+<div id="bookingTableChips" style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;"></div>
+
+<div id="bookingConflictBox" style="display:none; margin-top:10px; padding:12px; border-radius:10px; background:rgba(239,68,68,0.14); border:1px solid rgba(239,68,68,0.45); color:#fecaca; font-size:13px; line-height:1.5;"></div>
 
 </div>
 
@@ -332,7 +350,7 @@ Tôi có thể hủy đặt bàn không?
 
 <p>
 
-Có. Bạn có thể hủy trước thời gian dùng bữa.
+Có. Bạn có thể bấm nút <strong>Hủy bàn</strong> kèm chọn lý do ngay trong mục Lịch sử đặt bàn (trước giờ hẹn dùng bữa ít nhất 30 phút). Nếu sát giờ ăn, vui lòng gọi Hotline <strong>0909 999 999</strong> để Lễ tân hỗ trợ hủy trực tiếp.
 
 </p>
 
@@ -348,7 +366,7 @@ Giữ bàn bao lâu?
 
 <p>
 
-FutureSuShi sẽ giữ bàn trong khoảng 30 phút kể từ giờ đặt.
+FutureSuShi giữ bàn trong vòng <strong>30 phút tính từ giờ hẹn đến dùng bữa</strong> mà bạn đã chọn (không tính từ thời điểm thao tác đặt trên website).
 
 </p>
 
@@ -357,6 +375,44 @@ FutureSuShi sẽ giữ bàn trong khoảng 30 phút kể từ giờ đặt.
 </div>
 
 </section>
+
+<!-- MODAL HỦY ĐẶT BÀN KÈM LÝ DO -->
+<div id="cancelReservationModal" class="modal-backdrop" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.72); z-index:9999; align-items:center; justify-content:center; padding:16px;">
+    <div style="background:#18181c; border:1px solid #32323c; border-radius:16px; max-width:440px; width:100%; padding:22px; color:#f4f4f5; box-shadow:0 20px 50px rgba(0,0,0,0.5);">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+            <h3 style="margin:0; font-size:18px;">❌ Hủy lịch đặt bàn</h3>
+            <button type="button" id="closeCancelModalBtn" style="background:transparent; border:0; color:#a1a1aa; font-size:20px; cursor:pointer;" aria-label="Đóng">✕</button>
+        </div>
+        <p id="cancelModalInfo" style="font-size:13px; color:#a1a1aa; margin-bottom:14px;"></p>
+
+        <div id="cancelHotlineNotice" style="display:none; padding:12px; border-radius:10px; background:rgba(245,158,11,0.14); border:1px solid rgba(245,158,11,0.45); color:#fde68a; font-size:13px; line-height:1.5; margin-bottom:14px;">
+            <div>⚠️ <strong>Sát giờ hẹn dùng bữa (còn dưới 30 phút)!</strong></div>
+            <div style="margin-top:4px;">Để tránh nhầm lẫn sắp xếp bàn, vui lòng gọi trực tiếp Lễ tân để hủy bàn nhanh:</div>
+            <a href="tel:0909999999" class="btn btn-primary" style="display:inline-flex; align-items:center; gap:6px; margin-top:10px; text-decoration:none;">
+                <i class="fa-solid fa-phone"></i> Gọi Hotline 0909 999 999
+            </a>
+        </div>
+
+        <form id="cancelReasonForm">
+            <input type="hidden" id="cancelReservationId" />
+            <div style="display:grid; gap:8px; margin-bottom:12px;">
+                <label style="font-size:13px; font-weight:600;">Chọn lý do hủy bàn:</label>
+                <select id="cancelReasonSelect" style="padding:10px; border-radius:10px; background:#111114; color:#fff; border:1px solid #3f3f46; font-size:13.5px;">
+                    <option value="Thay đổi lịch trình / bận đột xuất">Thay đổi lịch trình / bận đột xuất</option>
+                    <option value="Muốn đổi sang khung giờ hoặc ngày khác">Muốn đổi sang khung giờ hoặc ngày khác</option>
+                    <option value="Thay đổi số lượng khách đi cùng">Thay đổi số lượng khách đi cùng</option>
+                    <option value="Đặt nhầm thông tin / số bàn">Đặt nhầm thông tin / số bàn</option>
+                    <option value="OTHER">Lý do khác (tự nhập bên dưới)...</option>
+                </select>
+                <textarea id="cancelReasonCustom" rows="3" placeholder="Nhập thêm ghi chú hoặc lý do hủy..." style="padding:10px; border-radius:10px; background:#111114; color:#fff; border:1px solid #3f3f46; font-size:13px;"></textarea>
+            </div>
+            <div style="display:flex; gap:10px; justify-content:flex-end;">
+                <button type="button" id="abortCancelModalBtn" class="btn btn-secondary">Quay lại</button>
+                <button type="submit" id="confirmCancelModalBtn" class="btn btn-primary" style="background:#dc2626; border-color:#dc2626;">Xác nhận hủy bàn</button>
+            </div>
+        </form>
+    </div>
+</div>
 
 
 <footer class="footer">

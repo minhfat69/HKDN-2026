@@ -1,4 +1,4 @@
-const { Order, OrderItem, Product, RestaurantTable, User, Reservation, Payment, Voucher, sequelize } = require('../models');
+const { Order, OrderItem, Product, RestaurantTable, User, Reservation, Payment, Voucher, Notification, sequelize } = require('../models');
 const { deductIngredientsByOrder } = require('./operationsController');
 
 async function awardLoyaltyPointsForOrder(order, t) {
@@ -674,10 +674,20 @@ exports.payAllOrdersByTable = async (req, res, next) => {
             await awardLoyaltyPointsForOrder(o, t);
         }
 
+        // Sau khi khách ăn xong & thanh toán -> chuyển sang CLEANING (Cần dọn) và báo cho Lễ tân/Phục vụ
         await RestaurantTable.update(
-            { status: 'AVAILABLE' },
+            { status: 'CLEANING' },
             { where: { id: tableId }, transaction: t }
         );
+        if (Notification && typeof Notification.create === 'function') {
+            const tbl = await RestaurantTable.findByPk(tableId, { transaction: t });
+            await Notification.create({
+                title: `[CẦN DỌN BÀN] Bàn #${tbl?.tableNumber || tableId}`,
+                content: `Khách tại Bàn #${tbl?.tableNumber || tableId} đã thanh toán xong. Vui lòng dọn bàn để đón khách tiếp theo.`,
+                type: 'ORDER',
+                isRead: false
+            }, { transaction: t }).catch(() => {});
+        }
 
         // Tự động hoàn thành lịch đặt bàn liên quan nếu có
         await Reservation.update(
@@ -782,10 +792,21 @@ exports.payOrder = async (req, res, next) => {
         await awardLoyaltyPointsForOrder(order, t);
 
         if (order.table_id) {
+            // Chuyển bàn sang CLEANING (Cần dọn) và gửi thông báo cho nhân viên Lễ tân / Phục vụ
             await RestaurantTable.update(
-                { status: 'AVAILABLE' },
+                { status: 'CLEANING' },
                 { where: { id: order.table_id }, transaction: t }
             );
+
+            if (Notification && typeof Notification.create === 'function') {
+                const tbl = await RestaurantTable.findByPk(order.table_id, { transaction: t });
+                await Notification.create({
+                    title: `[CẦN DỌN BÀN] Bàn #${tbl?.tableNumber || order.table_id}`,
+                    content: `Đơn #${order.id} tại Bàn #${tbl?.tableNumber || order.table_id} đã thanh toán xong. Nhân viên phục vụ vui lòng dọn dẹp bàn.`,
+                    type: 'ORDER',
+                    isRead: false
+                }, { transaction: t }).catch(() => {});
+            }
 
             // Tự động hoàn thành lịch đặt bàn liên quan nếu có
             await Reservation.update(
@@ -801,10 +822,36 @@ exports.payOrder = async (req, res, next) => {
         }
 
         await t.commit();
-        res.json({ message: "Thanh toán thành công. Bàn hiện đã sẵn sàng." });
+        res.json({ message: "Thanh toán thành công! Bàn đã chuyển sang trạng thái 'Cần dọn' và đã báo nhân viên phục vụ." });
     } catch (error) {
         if (t) await t.rollback();
         console.error("Pay Order Error:", error);
+        next(error);
+    }
+};
+
+// Khách hàng tại bàn bấm "Gọi nhân viên thanh toán" -> Đẩy thông báo realtime về giao diện Thu ngân
+exports.requestPayment = async (req, res, next) => {
+    try {
+        const { id } = req.params;
+        const order = await Order.findByPk(id, {
+            include: [{ model: RestaurantTable, as: 'RestaurantTable' }]
+        });
+        if (!order) {
+            return res.status(404).json({ message: "Không tìm thấy đơn hàng" });
+        }
+        const tableNum = order.RestaurantTable?.tableNumber || order.table_id || 'Mang đi';
+        const amount = Number(order.finalPrice ?? order.totalPrice ?? 0);
+        if (Notification && typeof Notification.create === 'function') {
+            await Notification.create({
+                title: `[YÊU CẦU THANH TOÁN] Bàn #${tableNum} — Đơn #${order.id}`,
+                content: `Khách tại Bàn #${tableNum} yêu cầu thanh toán Đơn #${order.id} (Tổng: ${amount.toLocaleString('vi-VN')}đ).`,
+                type: 'PAYMENT',
+                isRead: false
+            });
+        }
+        res.json({ message: `Đã gửi yêu cầu thanh toán tới Thu ngân cho Bàn #${tableNum}!` });
+    } catch (error) {
         next(error);
     }
 };

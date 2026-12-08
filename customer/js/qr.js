@@ -1,23 +1,14 @@
 /*==================================================
-                    QR SCANNER
+        QR SCANNER — LIVE CAMERA + PHOTO FALLBACK + LINK PARSER
 ==================================================*/
 
 const qrModal = document.getElementById("qrModal");
 const closeQrModal = document.getElementById("closeQrModal");
-const scanQrNav =
-    document.getElementById("qrNavLink");
-
-const openQrBtn =
-    document.getElementById("openQrBtn");
-
 const qrStatus = document.getElementById("qr-status");
 const qrReaderElement = document.getElementById("qr-reader");
-
-const qrLinkInput =
-    document.getElementById("qrLinkInput");
-
-const qrLinkBtn =
-    document.getElementById("qrLinkBtn");
+const qrLinkInput = document.getElementById("qrLinkInput");
+const qrLinkBtn = document.getElementById("qrLinkBtn");
+const qrFileInput = document.getElementById("qrFileInput");
 
 let html5QrCode = null;
 let qrScanning = false;
@@ -26,16 +17,34 @@ let qrProcessing = false;
 let qrOpenTimer = null;
 let lastQrTrigger = null;
 
+function extractQrCodeValue(rawText) {
+    const value = String(rawText || "").trim();
+    if (!value) return "";
 
-/*==================================================
-                OPEN QR MODAL
-==================================================*/
+    if (value.startsWith("http://") || value.startsWith("https://")) {
+        try {
+            const url = new URL(value);
+            const param = url.searchParams.get("qr") || url.searchParams.get("table") || url.searchParams.get("tableId");
+            if (param) return param.trim();
+
+            const parts = url.pathname.split("/").filter(Boolean);
+            const tableIdx = parts.findIndex(p => p.toLowerCase() === "table" || p.toLowerCase() === "tables");
+            if (tableIdx !== -1 && parts[tableIdx + 1]) {
+                return parts[tableIdx + 1].trim();
+            }
+        } catch (_) {}
+    }
+
+    return value;
+}
 
 function openQrScanner(triggerEl) {
+    if (!qrModal) {
+        // Nếu trang hiện tại không nhúng qrModal -> mở trang order.html để quét QR
+        window.location.href = "order.html";
+        return;
+    }
 
-    if (!qrModal) return;
-
-    // Tránh khởi tạo trùng khi đang mở hoặc đang bật camera (MP-08)
     if (!qrModal.classList.contains("hidden") && (qrScanning || qrStarting)) {
         return;
     }
@@ -46,7 +55,6 @@ function openQrScanner(triggerEl) {
 
     setQrStatus("Đang mở camera...", "loading");
 
-    // Chuyển focus vào nút đóng bên trong dialog (MP-06)
     if (closeQrModal) {
         setTimeout(() => closeQrModal.focus(), 30);
     }
@@ -57,565 +65,214 @@ function openQrScanner(triggerEl) {
             startQrScanner();
         }
     }, 180);
-
 }
 
-
-/*==================================================
-                CLOSE QR MODAL
-==================================================*/
+window.openQrScanner = openQrScanner;
 
 async function closeQrScanner() {
-
     if (!qrModal) return;
-
     clearTimeout(qrOpenTimer);
     await stopQrScanner();
-
     qrModal.classList.add("hidden");
 
     if (lastQrTrigger && typeof lastQrTrigger.focus === "function") {
         lastQrTrigger.focus();
     }
     lastQrTrigger = null;
-
 }
-
-
-/*==================================================
-                QR STATUS
-==================================================*/
 
 function setQrStatus(message, type = "info") {
-
     if (!qrStatus) return;
-
     let icon = "fa-camera";
+    if (type === "success") icon = "fa-circle-check";
+    if (type === "error") icon = "fa-circle-exclamation";
+    if (type === "loading") icon = "fa-spinner fa-spin";
 
-    if (type === "success") {
-        icon = "fa-circle-check";
-    }
-
-    if (type === "error") {
-        icon = "fa-circle-exclamation";
-    }
-
-    if (type === "loading") {
-        icon = "fa-spinner fa-spin";
-    }
-
-    qrStatus.innerHTML = `
-
-        <i class="fa-solid ${icon}"></i>
-
-        ${message}
-
-    `;
-
+    qrStatus.innerHTML = `<i class="fa-solid ${icon}"></i> ${message}`;
     qrStatus.className = `qr-status ${type}`;
-
 }
-
-
-/*==================================================
-                START SCANNER
-==================================================*/
 
 async function startQrScanner() {
-
-    if (!qrReaderElement) return;
+    if (!qrReaderElement || qrStarting || qrScanning) return;
 
     if (typeof Html5Qrcode === "undefined") {
-
-        setQrStatus(
-            "Không thể tải trình quét QR.",
-            "error"
-        );
-
+        setQrStatus("Trình quét camera chưa sẵn sàng. Bạn có thể chọn ảnh mã QR hoặc nhập mã bàn bên dưới.", "error");
         return;
-
     }
 
-    try {
-
-        html5QrCode = new Html5Qrcode(
-            "qr-reader"
-        );
-
-        const config = {
-
-            fps: 10,
-
-            qrbox: {
-
-                width: 250,
-
-                height: 250
-
-            },
-
-            aspectRatio: 1
-
-        };
-
-        await html5QrCode.start(
-
-            {
-                facingMode: "environment"
-            },
-
-            config,
-
-            onQrSuccess,
-
-            onQrError
-
-        );
-
-        qrScanning = true;
-
+    const isLocalhost = ["localhost", "127.0.0.1"].includes(window.location.hostname);
+    if (!window.isSecureContext && !isLocalhost) {
         setQrStatus(
-            "Đưa mã QR vào khung để quét...",
+            "Trình duyệt điện thoại cần HTTPS để bật camera trực tiếp trong web. Hãy bấm 'Chụp / Chọn ảnh mã QR' bên dưới hoặc quét trực tiếp bằng Camera mặc định của điện thoại!",
             "info"
         );
-
-    }
-
-    catch (error) {
-
-        console.error(
-            "QR Scanner Error:",
-            error
-        );
-
-        setQrStatus(
-            "Không thể mở camera. Hãy kiểm tra quyền truy cập camera.",
-            "error"
-        );
-
-    }
-
-}
-
-
-/*==================================================
-                QR ERROR
-==================================================*/
-
-function onQrError(errorMessage) {
-
-    // Không cần hiển thị lỗi liên tục.
-    // Camera sẽ tiếp tục quét.
-}
-
-
-/*==================================================
-                QR SUCCESS
-==================================================*/
-
-async function onQrSuccess(decodedText) {
-
-    if (qrProcessing) return;
-
-    qrProcessing = true;
-
-    console.log(
-        "QR Code:",
-        decodedText
-    );
-
-
-    let qr = decodedText;
-
-
-    /*
-     * Nếu QR chứa URL
-     * tự lấy ?qr=
-     */
-
-    try {
-
-        if (
-            decodedText.startsWith("http://") ||
-            decodedText.startsWith("https://")
-        ) {
-
-            const url =
-                new URL(decodedText);
-
-            const qrParam =
-                url.searchParams.get("qr");
-
-
-            if (qrParam) {
-
-                qr = qrParam;
-
-            }
-
-        }
-
-    }
-
-    catch (error) {
-
-        console.log(
-            "QR URL parsing:",
-            error
-        );
-
-    }
-
-
-    await verifyQrAndOpenMenu(qr);
-
-}
-
-/*==================================================
-            HANDLE QR LINK / CODE
-==================================================*/
-
-async function handleQrLink() {
-
-    const value = qrLinkInput.value.trim();
-
-    if (!value) {
-
-        setQrStatus(
-            "Vui lòng nhập mã bàn hoặc link QR.",
-            "error"
-        );
-
         return;
     }
 
-    let qr = value;
+    qrStarting = true;
+    try {
+        if (!html5QrCode) {
+            html5QrCode = new Html5Qrcode("qr-reader");
+        }
 
-    /*
-     * =========================================
-     * TRƯỜNG HỢP 1:
-     * Link dạng:
-     * https://appdatmon.com/table/2
-     * =========================================
-     */
-
-    if (
-        value.startsWith("http://") ||
-        value.startsWith("https://")
-    ) {
+        const config = { fps: 10, qrbox: { width: 240, height: 240 }, aspectRatio: 1 };
 
         try {
-
-            const url = new URL(value);
-
-            /*
-             * Lấy query ?qr=
-             */
-
-            const qrParam =
-                url.searchParams.get("qr");
-
-            if (qrParam) {
-
-                qr = qrParam;
-
-            } else {
-
-                /*
-                 * Lấy /table/2
-                 */
-
-                const parts =
-                    url.pathname
-                        .split("/")
-                        .filter(Boolean);
-
-                const tableIndex =
-                    parts.indexOf("table");
-
-                if (
-                    tableIndex !== -1 &&
-                    parts[tableIndex + 1]
-                ) {
-
-                    qr =
-                        parts[tableIndex + 1];
-
-                } else {
-
-                    throw new Error(
-                        "Không tìm thấy mã bàn trong link QR."
-                    );
-
-                }
-
+            await html5QrCode.start({ facingMode: "environment" }, config, onQrSuccess, () => {});
+        } catch (_) {
+            // Fallback sang camera mặc định (laptop/webcam trước)
+            const cameras = await Html5Qrcode.getCameras();
+            if (!cameras || cameras.length === 0) {
+                throw new Error("Không tìm thấy camera trên thiết bị.");
             }
-
+            await html5QrCode.start(cameras[0].id, config, onQrSuccess, () => {});
         }
 
-        catch (error) {
-
-            console.error(error);
-
-            setQrStatus(
-                error.message ||
-                "Link QR không hợp lệ.",
-                "error"
-            );
-
-            return;
-
-        }
-
+        qrScanning = true;
+        setQrStatus("Đưa mã QR trên bàn vào khung để quét...", "info");
+    } catch (error) {
+        console.warn("QR Scanner Error:", error);
+        setQrStatus("Không thể mở camera trực tiếp. Hãy dùng nút 'Chụp / Chọn ảnh mã QR' hoặc nhập mã bàn bên dưới.", "error");
+    } finally {
+        qrStarting = false;
     }
-
-
-    console.log(
-        "QR/Table value:",
-        qr
-    );
-
-
-    await verifyQrAndOpenMenu(qr);
-
 }
 
-/*==================================================
-            VERIFY QR AND OPEN MENU
-==================================================*/
+async function onQrSuccess(decodedText) {
+    if (qrProcessing) return;
+    qrProcessing = true;
+    const qr = extractQrCodeValue(decodedText);
+    await verifyQrAndOpenOrder(qr);
+}
 
-async function verifyQrAndOpenMenu(qr) {
-
-    if (!qr) {
-
-        setQrStatus(
-            "Mã QR không hợp lệ.",
-            "error"
-        );
-
+async function handleQrFileUpload(file) {
+    if (!file) return;
+    if (typeof Html5Qrcode === "undefined") {
+        setQrStatus("Không thể đọc ảnh QR lúc này.", "error");
         return;
+    }
+    setQrStatus("Đang giải mã ảnh QR...", "loading");
+    try {
+        await stopQrScanner();
+        if (!html5QrCode) {
+            html5QrCode = new Html5Qrcode("qr-reader");
+        }
+        const decodedText = await html5QrCode.scanFile(file, true);
+        const qr = extractQrCodeValue(decodedText);
+        await verifyQrAndOpenOrder(qr);
+    } catch (err) {
+        console.warn("QR File Scan Error:", err);
+        qrProcessing = false;
+        setQrStatus("Không nhận diện được mã QR trong ảnh. Vui lòng chụp rõ mã QR hơn hoặc nhập mã bàn.", "error");
+    }
+}
 
+async function handleQrLink() {
+    const value = qrLinkInput?.value?.trim() || "";
+    if (!value) {
+        setQrStatus("Vui lòng nhập mã bàn (VD: TABLE_1 hoặc 1) hoặc dán link QR.", "error");
+        return;
+    }
+    const qr = extractQrCodeValue(value);
+    if (!qr) {
+        setQrStatus("Không tìm thấy mã bàn hợp lệ trong link QR.", "error");
+        return;
+    }
+    await verifyQrAndOpenOrder(qr);
+}
+
+async function verifyQrAndOpenOrder(qr) {
+    if (!qr) {
+        qrProcessing = false;
+        setQrStatus("Mã QR không hợp lệ.", "error");
+        return;
     }
 
-
-    setQrStatus(
-        "Đang kiểm tra mã bàn...",
-        "loading"
-    );
-
+    setQrStatus("Đang xác thực mã bàn...", "loading");
 
     try {
-
-        const table = await api(
-
-            `/api/tables/qr/${encodeURIComponent(qr)}`
-
-        );
-
-
-        if (!table) {
-
-            throw new Error(
-                "Không tìm thấy bàn."
-            );
-
+        const table = await api(`/api/tables/qr/${encodeURIComponent(qr)}`);
+        if (!table || !table.id) {
+            throw new Error("Không tìm thấy bàn phù hợp với mã QR này.");
         }
 
+        const canonicalQr = String(table.qrCode || `TABLE_${table.tableNumber}`);
+        sessionStorage.setItem("appdatmon_table_qr", canonicalQr);
+        sessionStorage.setItem("appdatmon_table", JSON.stringify(table));
 
-        /*
-         * Lưu QR
-         */
-
-        sessionStorage.setItem(
-
-            "appdatmon_table_qr",
-
-            qr
-
-        );
-
-
-        /*
-         * Lưu thông tin bàn
-         */
-
-        sessionStorage.setItem(
-
-            "appdatmon_table",
-
-            JSON.stringify(table)
-
-        );
-
-
-        setQrStatus(
-
-            `Đã xác nhận Bàn ${
-                table.tableNumber ||
-                table.id ||
-                ""
-            }`,
-
-            "success"
-
-        );
-
-
-        /*
-         * Dừng camera nếu đang chạy
-         */
-
+        setQrStatus(`Đã xác thực Bàn #${table.tableNumber}! Đang mở giao diện gọi món...`, "success");
         await stopQrScanner();
 
-
-        /*
-         * Mở menu
-         */
-
         setTimeout(() => {
-
-            window.location.href =
-
-                `menu.html?qr=${
-                    encodeURIComponent(qr)
-                }`;
-
-        },700);
-
-
+            window.location.href = `order.html?qr=${encodeURIComponent(canonicalQr)}`;
+        }, 550);
+    } catch (error) {
+        console.warn("QR validation:", error);
+        qrProcessing = false;
+        setQrStatus(error.message || "Mã QR không hợp lệ.", "error");
     }
-
-    catch (error) {
-
-        console.error(
-            "QR validation:",
-            error
-        );
-
-
-        setQrStatus(
-
-            error.message ||
-
-            "Mã QR không hợp lệ.",
-
-            "error"
-
-        );
-
-    }
-
 }
-
-
-/*==================================================
-                STOP SCANNER
-==================================================*/
 
 async function stopQrScanner() {
-
     if (!html5QrCode) return;
-
     try {
-
         if (qrScanning) {
-
             await html5QrCode.stop();
-
+            qrScanning = false;
         }
-
+        await html5QrCode.clear();
+    } catch (_) {
+        qrScanning = false;
     }
-
-    catch (error) {
-
-        console.log(
-            "Stop QR scanner:",
-            error
-        );
-
-    }
-
-    try {
-
-        html5QrCode.clear();
-
-    }
-
-    catch (error) {
-
-        console.log(
-            "Clear QR scanner:",
-            error
-        );
-
-    }
-
-    html5QrCode = null;
-
-    qrScanning = false;
-
 }
 
-
 /*==================================================
-                KEYBOARD A11Y (ESC & FOCUS TRAP)
+                EVENTS
 ==================================================*/
-document.addEventListener("keydown", function (e) {
-    if (!qrModal || qrModal.classList.contains("hidden")) return;
 
-    if (e.key === "Escape") {
+document.addEventListener("click", (e) => {
+    const navTrigger = e.target.closest("#qrNavLink, #openQrBtn, #footerQrLink");
+    if (navTrigger) {
         e.preventDefault();
-        closeQrScanner();
-        return;
-    }
-
-    if (e.key === "Tab") {
-        const focusables = qrModal.querySelectorAll(
-            'button:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])'
-        );
-        if (!focusables.length) return;
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
-            e.preventDefault();
-            last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-            e.preventDefault();
-            first.focus();
-        }
+        openQrScanner(navTrigger);
     }
 });
 
-
-/*==================================================
-            QR LINK EVENTS
-==================================================*/
-
-if (qrLinkBtn) {
-
-    qrLinkBtn.addEventListener(
-        "click",
-        handleQrLink
-    );
-
+if (closeQrModal) {
+    closeQrModal.addEventListener("click", closeQrScanner);
 }
 
+if (qrModal) {
+    qrModal.addEventListener("click", (e) => {
+        if (e.target === qrModal) closeQrScanner();
+    });
+}
+
+document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && qrModal && !qrModal.classList.contains("hidden")) {
+        closeQrScanner();
+    }
+});
+
+if (qrLinkBtn) {
+    qrLinkBtn.addEventListener("click", handleQrLink);
+}
 
 if (qrLinkInput) {
-
-    qrLinkInput.addEventListener(
-        "keydown",
-        function(e) {
-
-            if (e.key === "Enter") {
-
-                e.preventDefault();
-
-                handleQrLink();
-
-            }
-
+    qrLinkInput.addEventListener("keypress", (e) => {
+        if (e.key === "Enter") {
+            e.preventDefault();
+            handleQrLink();
         }
-    );
+    });
+}
 
+if (qrFileInput) {
+    qrFileInput.addEventListener("change", (e) => {
+        const file = e.target.files?.[0];
+        if (file) {
+            handleQrFileUpload(file);
+            e.target.value = "";
+        }
+    });
 }

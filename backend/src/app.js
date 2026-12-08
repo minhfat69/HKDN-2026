@@ -65,6 +65,7 @@ const paymentRoutes = require('./routes/paymentRoutes');
 const waitlistRoutes = require('./routes/waitlistRoutes');
 const operationsRoutes = require('./routes/operationsRoutes');
 const chatbotRoutes = require('./routes/chatbotRoutes');
+const contactRoutes = require('./routes/contactRoutes');
 
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
@@ -82,6 +83,7 @@ app.use('/api/payments', paymentRoutes);
 app.use('/api/waitlist', waitlistRoutes);
 app.use('/api/ops', operationsRoutes);
 app.use('/api/chatbot', chatbotRoutes);
+app.use('/api', contactRoutes);
 
 // Customer Static files
 app.use(express.static(customerDir, { etag: false, maxAge: 0, setHeaders: (res) => { res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate'); } }));

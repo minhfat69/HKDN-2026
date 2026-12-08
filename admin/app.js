@@ -554,6 +554,7 @@ async function loadAllData() {
 
   if (role === 'ADMIN') {
     requests.stats = api(`/api/stats?${statsQuery.toString()}`);
+    requests.contacts = api('/api/contact');
   }
 
   const entries = await Promise.all(
@@ -1046,47 +1047,22 @@ function renderOverview() {
         </div>
       `}
 
-      <!-- Alert 2: Table Cleaning Alert -->
-      ${cleaningTables.length > 0 ? `
-        <div style="background: linear-gradient(90deg, #eff6ff 0%, #dbeafe 100%); border: 1px solid #bfdbfe; border-radius: 16px; padding: 0.9rem 1.2rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; box-shadow: 0 4px 12px rgba(37,99,235,0.06); flex-wrap: wrap;">
+      <!-- Alert 2: Tin nhắn Liên hệ mới từ khách hàng (dành cho Quản trị viên) -->
+      ${Array.isArray(state.data.contacts) && state.data.contacts.filter(c => !c.isRead).length > 0 ? `
+        <div style="background: linear-gradient(90deg, #eff6ff 0%, #dbeafe 100%); border: 1px solid #bfdbfe; border-radius: 16px; padding: 0.9rem 1.2rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;">
           <div style="display: flex; align-items: center; gap: 0.85rem; flex: 1; min-width: 280px;">
-            <span style="background: #2563eb; color: white; width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; font-size: 1.1rem; flex-shrink: 0; box-shadow: 0 4px 10px rgba(37,99,235,0.3);"><i class="fa-solid fa-broom"></i></span>
+            <span style="background: #2563eb; color: white; width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; font-size: 1.05rem; flex-shrink: 0;"><i class="fa-solid fa-envelope-open-text"></i></span>
             <div>
               <strong style="color: #1e40af; font-size: 0.92rem; display: block;">
-                Cảnh báo bàn ăn: Có ${cleaningTables.length} bàn đang cần dọn dẹp (Bàn ${cleaningTables.map(t => `#${t.tableNumber}`).join(', ')})
+                Có ${state.data.contacts.filter(c => !c.isRead).length} liên hệ mới từ khách hàng
               </strong>
               <div style="font-size: 0.82rem; color: #1d4ed8; margin-top: 0.15rem;">
-                Vui lòng nhắc nhở nhân viên dọn dẹp sạch sẽ để chuyển bàn sang sẵn sàng đón khách.
+                Mới nhất: ${escapeHtml(state.data.contacts.filter(c => !c.isRead)[0]?.title || '')}
               </div>
             </div>
           </div>
-          <div style="display:flex; gap:0.4rem">
-            <button class="btn btn-primary btn-small" data-action="save-table-status" data-id="${cleaningTables[0].id}" data-status="AVAILABLE" style="font-weight: 800; font-size: 0.82rem; padding: 0.45rem 0.85rem;">
-              <i class="fa-solid fa-check"></i> Đã dọn xong Bàn #${cleaningTables[0].tableNumber}
-            </button>
-            <button class="btn btn-secondary btn-small" data-action="switch-view" data-view="tables" style="font-weight: 700; font-size: 0.82rem; padding: 0.45rem 0.75rem;">
-              <i class="fa-solid fa-chair"></i> Sơ đồ bàn
-            </button>
-          </div>
-        </div>
-      ` : ''}
-
-      <!-- Alert 3: Ready Orders Waiting for Payment Alert -->
-      ${readyUnpaidOrders.length > 0 ? `
-        <div style="background: linear-gradient(90deg, #fefce8 0%, #fef9c3 100%); border: 1px solid #fef08a; border-radius: 16px; padding: 0.9rem 1.2rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; box-shadow: 0 4px 12px rgba(202,138,4,0.06); flex-wrap: wrap;">
-          <div style="display: flex; align-items: center; gap: 0.85rem; flex: 1; min-width: 280px;">
-            <span style="background: #ca8a04; color: white; width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; font-size: 1.1rem; flex-shrink: 0;"><i class="fa-solid fa-cash-register"></i></span>
-            <div>
-              <strong style="color: #854d0e; font-size: 0.92rem; display: block;">
-                Cảnh báo thu tiền: Đơn hàng #${readyUnpaidOrders[0].id} đã chế biến xong nhưng chưa thu tiền!
-              </strong>
-              <div style="font-size: 0.82rem; color: #a16207; margin-top: 0.15rem;">
-                Tổng tiền: <strong>${formatCurrency(readyUnpaidOrders[0].finalPrice ?? readyUnpaidOrders[0].totalPrice)}</strong> - Vui lòng kiểm tra thanh toán với khách.
-              </div>
-            </div>
-          </div>
-          <button class="btn btn-primary btn-small" data-action="open-admin-checkout" data-id="${readyUnpaidOrders[0].id}" data-table="${readyUnpaidOrders[0].table_id || ''}" data-customer="${escapeHtml(readyUnpaidOrders[0].User?.fullName || 'Khách')}" data-amount="${readyUnpaidOrders[0].finalPrice ?? readyUnpaidOrders[0].totalPrice}" data-items="${(readyUnpaidOrders[0].OrderItems || []).length}" data-status="${readyUnpaidOrders[0].status}" style="font-weight: 800; font-size: 0.82rem; padding: 0.45rem 0.85rem; background: linear-gradient(135deg, #15803d, #16a34a);">
-            <i class="fa-solid fa-wallet"></i> Thu tiền đơn #${readyUnpaidOrders[0].id}
+          <button type="button" class="btn btn-primary btn-small" data-action="dismiss-contact-noti" data-id="${state.data.contacts.filter(c => !c.isRead)[0]?.id}" style="font-weight:700;">
+            <i class="fa-solid fa-check"></i> Đánh dấu đã đọc
           </button>
         </div>
       ` : ''}
@@ -3372,7 +3348,8 @@ function renderField(view, field, value, record) {
   }
 
   const inputType = field.type === 'datetime-local' ? 'datetime-local' : field.type;
-  const inputValue = field.type === 'datetime-local' ? toDatetimeLocal(value) : value ?? '';
+  const inputValue = field.type === 'password' ? '' : (field.type === 'datetime-local' ? toDatetimeLocal(value) : value ?? '');
+  const autoCompleteAttr = field.type === 'password' ? 'autocomplete="new-password"' : '';
 
   return `
     <div class="field ${field.full ? 'full' : ''}">
@@ -3382,10 +3359,11 @@ function renderField(view, field, value, record) {
         name="${field.name}"
         type="${inputType}"
         value="${escapeHtml(inputValue)}"
+        ${autoCompleteAttr}
         ${field.min !== undefined ? `min="${field.min}"` : ''}
         ${field.step ? `step="${field.step}"` : ''}
         ${field.required ? 'required' : ''}
-        placeholder="${escapeHtml(field.placeholder || '')}"
+        placeholder="${escapeHtml(field.placeholder || (field.type === 'password' && record ? 'Để trống nếu giữ nguyên mật khẩu cũ' : ''))}"
       />
       ${field.helper ? `<div class="form-hint">${escapeHtml(field.helper)}</div>` : ''}
     </div>
@@ -3867,11 +3845,8 @@ function bindGlobalEvents() {
           openAdminCheckoutModal(id, table, customer, amount, items, status);
           break;
         }
-        case 'pay-order':
-          await simpleAction(`/api/orders/${id}/pay`, {
-            method: 'PUT',
-            body: JSON.stringify({ paymentMethod: 'CASH' })
-          }, 'Đơn đã được thanh toán');
+        case 'dismiss-contact-noti':
+          await simpleAction(`/api/notifications/${id}/read`, { method: 'PUT' }, 'Đã đánh dấu đã đọc liên hệ');
           break;
         case 'toggle-payment-detail': {
           const detailBox = app.querySelector(`[data-payment-detail="${id}"]`);
@@ -4057,15 +4032,6 @@ function bindGlobalEvents() {
               body: JSON.stringify({ status: 'CANCELLED' })
             }, `Đã hủy bỏ Đơn hàng #${id}.`);
           }
-          break;
-        }
-        case 'open-admin-checkout': {
-          const tableNumber = target.dataset.table;
-          const customerName = target.dataset.customer;
-          const amount = target.dataset.amount;
-          const itemsCount = target.dataset.items;
-          const status = target.dataset.status;
-          openAdminCheckoutModal(id, tableNumber, customerName, amount, itemsCount, status);
           break;
         }
         case 'open-table-qr-modal': {

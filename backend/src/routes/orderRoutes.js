@@ -16,5 +16,6 @@ router.delete('/:id', orderController.deleteOrder);
 router.get('/table/:tableId', orderController.getCurrentOrderByTable);
 router.put('/table/:tableId/pay-all', orderController.payAllOrdersByTable);
 router.put('/:id/pay', orderController.payOrder);
+router.post('/:id/request-payment', optionalVerifyToken, orderController.requestPayment);
 
 module.exports = router;

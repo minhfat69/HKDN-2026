@@ -36,8 +36,16 @@ sequelize.sync().then(async () => {
     // Khởi động dọn dẹp đặt bàn quá hạn
     startCleanupTask();
 
-    app.listen(PORT, () => {
-        console.log(`Server is running on port ${PORT}`);
+    const os = require('os');
+    app.listen(PORT, '0.0.0.0', () => {
+        console.log(`Server is running on http://localhost:${PORT}`);
+        const lanIps = Object.values(os.networkInterfaces())
+            .flat()
+            .filter(x => x && x.family === 'IPv4' && !x.internal)
+            .map(x => x.address);
+        lanIps.forEach(ip => {
+            console.log(`LAN Mobile Access: http://${ip}:${PORT}/customer/`);
+        });
     });
 }).catch(err => {
     console.error('Failed to sync database:', err);

@@ -66,12 +66,51 @@ let orderCustomerState = {
                     INIT
 ==================================================*/
 
+const PAGE_MENU_MODE = document.body?.dataset?.menuMode || (document.getElementById("cartItems") ? "qr-order" : "catalog");
+const IS_CATALOG_ONLY = PAGE_MENU_MODE === "catalog";
+
 document.addEventListener("DOMContentLoaded", async () => {
-    if (!productGrid || !categorySelect || !searchInput || !cartItems || !totalPrice) {
+    if (!productGrid || !categorySelect || !searchInput) {
         return;
     }
 
-    await verifyTableQr();
+    // Gắn nút mở QR modal từ trang Thực đơn hoặc Cổng khóa QR
+    document.getElementById("openQrFromMenuBtn")?.addEventListener("click", e => {
+        if (typeof window.openQrScanner === "function") window.openQrScanner(e.currentTarget);
+    });
+    document.getElementById("openQrFromOrderGateBtn")?.addEventListener("click", e => {
+        if (typeof window.openQrScanner === "function") window.openQrScanner(e.currentTarget);
+    });
+
+    // CHẾ ĐỘ 1: TRANG THỰC ĐƠN (menu.html) — Chỉ xem món ăn, không đặt món tự do
+    if (IS_CATALOG_ONLY) {
+        await Promise.all([loadCategories(), loadProducts()]);
+        searchInput.addEventListener("input", renderProducts);
+        categorySelect.addEventListener("change", renderProducts);
+        return;
+    }
+
+    // CHẾ ĐỘ 2: TRANG GỌI MÓN TẠI BÀN BẰNG QR (order.html) — Bắt buộc có mã QR bàn hợp lệ
+    const gateEl = document.getElementById("qrRequiredGate");
+    const workspaceEl = document.getElementById("qrOrderWorkspace");
+    const badgeEl = document.getElementById("activeQrTableBadge");
+    const cartTagEl = document.getElementById("cartTableTag");
+    const gateReasonEl = document.getElementById("qrGateReason");
+
+    const verified = await verifyTableQr();
+    if (!verified) {
+        if (gateEl) gateEl.style.display = "block";
+        if (workspaceEl) workspaceEl.style.display = "none";
+        if (gateReasonEl && qrErrorMessage) gateReasonEl.textContent = qrErrorMessage;
+        return;
+    }
+
+    const activeTable = JSON.parse(sessionStorage.getItem("appdatmon_table") || "null");
+    if (gateEl) gateEl.style.display = "none";
+    if (workspaceEl) workspaceEl.style.display = "block";
+    if (badgeEl && activeTable) badgeEl.textContent = `• Bàn #${activeTable.tableNumber}`;
+    if (cartTagEl && activeTable) cartTagEl.textContent = `(Bàn #${activeTable.tableNumber})`;
+
     await Promise.all([
         loadCategories(),
         loadProducts(),
@@ -79,7 +118,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         loadAllTablesForMenu()
     ]);
 
-    // Nếu khách đã đăng nhập tài khoản trên trình duyệt, tự động nạp & đồng bộ điểm/hạng thẻ MỚI NHẤT từ server (Bug 5)
+    // Đồng bộ điểm/hạng thẻ MỚI NHẤT từ server nếu khách đã đăng nhập
     try {
         const rawUser = localStorage.getItem("appdatmon_customer_user") || localStorage.getItem("appdatmon_user");
         const savedUser = JSON.parse(rawUser || "null");
@@ -210,9 +249,15 @@ function renderCard(product) {
                 <p>${product.description || "Hương vị Nhật Bản tươi ngon chuẩn FutureSushi."}</p>
                 <div class="product-footer">
                     <div class="product-price">${Number(product.price).toLocaleString("vi-VN")}đ</div>
-                    <button class="add-cart" onclick="addToCart(${product.id})" title="Thêm vào giỏ hàng">
-                        <i class="fa-solid fa-cart-plus"></i>
-                    </button>
+                    ${IS_CATALOG_ONLY ? `
+                        <span style="font-size:11.5px; padding:4px 9px; border-radius:99px; background:rgba(34,197,94,0.14); color:#4ade80; font-weight:600;">
+                            Phục vụ tại quán
+                        </span>
+                    ` : `
+                        <button class="add-cart" onclick="addToCart(${product.id})" title="Thêm vào giỏ hàng">
+                            <i class="fa-solid fa-cart-plus"></i>
+                        </button>
+                    `}
                 </div>
             </div>
         </div>
@@ -455,21 +500,15 @@ function mountGuestOrderControls() {
     const memberPoints = Number(orderCustomerState.memberUser?.points || 0);
 
     extraDiv.innerHTML = `
-        <!-- 1. Hình thức & Bàn -->
-        ${!qrTableVerified ? `
-            <div id="qrVerifyBanner" style="padding:8px 10px; border-radius:9px; background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.35); color:#fde68a; font-size:12px; line-height:1.4;">
-                ⚠️ ${qrErrorMessage || "Chưa quét QR bàn. Hãy chọn đúng số bàn bên dưới hoặc chuyển sang Giao tận nơi."}
+        <!-- 1. Thông tin Bàn đã xác thực qua mã QR (Khóa cố định đúng số bàn) -->
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 12px; border-radius:10px; background:rgba(14,165,233,0.14); border:1px solid rgba(56,189,248,0.4); color:#e0f2fe;">
+            <div>
+                <div style="font-size:11px; color:#7dd3fc; font-weight:600; text-transform:uppercase;">Bàn đã xác thực QR</div>
+                <div style="font-size:14px; font-weight:800; color:#fff;">🍽️ Bàn #${currentTable?.tableNumber || "?"} (${currentTable?.capacity || 4} chỗ)</div>
             </div>
-        ` : ""}
-        <div style="display:grid; grid-template-columns:1fr 112px; gap:6px;">
-            <select id="orderModeSelect" aria-label="Chọn hình thức đặt món" style="padding:9px 10px; border-radius:9px; background:#232329; color:#fff; border:1px solid #383842; font-weight:600; font-size:12.5px;">
-                <option value="DINE_IN">🍽️ Ăn tại bàn</option>
-                <option value="DELIVERY">🛵 Giao tận nơi</option>
-            </select>
-            <select id="menuTableSelect" aria-label="Chọn bàn đang ngồi" style="padding:9px 8px; border-radius:9px; background:#232329; color:#38bdf8; border:1px solid #383842; font-weight:700; font-size:12.5px;" title="Bàn đang ngồi">
-                <option value="">Chọn bàn</option>
-                ${allTablesList.map(t => `<option value="${t.id}" ${currentTable?.id && Number(t.id) === Number(currentTable.id) ? "selected" : ""}>Bàn #${t.tableNumber}</option>`).join("")}
-            </select>
+            <span style="font-size:11px; padding:3px 8px; border-radius:99px; background:#0369a1; color:#e0f2fe; font-weight:700;">🔒 Cố định</span>
+            <input type="hidden" id="orderModeSelect" value="DINE_IN" />
+            <input type="hidden" id="menuTableSelect" value="${currentTable?.id || ""}" />
         </div>
 
         <!-- 2. Thành viên & Điểm thưởng (Gọn 1 khối rõ ràng) -->
@@ -891,8 +930,8 @@ async function refreshGuestTableTracker(tableId) {
                     </div>
                 </div>
             `).join("")}
-            <button type="button" onclick="alert('Đã gửi yêu cầu thanh toán của Bàn #${tableId} tới quầy Thu ngân!')" style="margin-top:8px; width:100%; padding:8px; border-radius:8px; border:0; background:#16a34a; color:#fff; font-weight:700; cursor:pointer;">
-                💳 Yêu cầu thanh toán (Tiền mặt / QR)
+            <button type="button" onclick="window.requestTablePayment(${orders[0].id}, ${tableId})" style="margin-top:8px; width:100%; padding:9px; border-radius:8px; border:0; background:#16a34a; color:#fff; font-weight:700; cursor:pointer;">
+                💳 Gọi nhân viên thanh toán (Tiền mặt / QR)
             </button>
         `;
     } catch (e) {
@@ -905,3 +944,15 @@ async function refreshGuestTableTracker(tableId) {
         `;
     }
 }
+
+window.requestTablePayment = async function(orderId, tableId) {
+    try {
+        const res = await api(`/api/orders/${orderId}/request-payment`, {
+            method: "POST",
+            body: JSON.stringify({ tableId })
+        });
+        showToast(res.message || "Đã gửi yêu cầu thanh toán tới Thu ngân!");
+    } catch (err) {
+        showToast(err.message || "Không thể gửi yêu cầu thanh toán lúc này.");
+    }
+};

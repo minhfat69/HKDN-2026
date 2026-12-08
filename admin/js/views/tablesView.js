@@ -137,7 +137,7 @@ export function renderTablesFloorGrid(tables, activeFilter = 'ALL', orders = [],
         if (st === 'CLEANING') stepIdx = 3;
 
         const qrCodeString = table.qrCode || `TABLE_${table.tableNumber}`;
-        const targetUrl = `${baseUrl}/customer/menu.html?qr=${encodeURIComponent(qrCodeString)}&table=${table.tableNumber}&tableId=${table.id}`;
+        const targetUrl = `${baseUrl}/customer/order.html?qr=${encodeURIComponent(qrCodeString)}&table=${table.tableNumber}&tableId=${table.id}`;
         const qrImageSrc = `https://api.qrserver.com/v1/create-qr-code/?size=350x350&data=${encodeURIComponent(targetUrl)}`;
 
         const orderItems = activeOrder?.OrderItems || [];

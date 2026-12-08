@@ -7,12 +7,22 @@ let selectedTableId = null;
 let tables = [];
 let reservationsList = [];
 let waitlistList = [];
+let productsList = [];
+let hostOrderTable = null;
+let hostOrderCart = {}; // { productId: qty }
+let lastCleaningCount = 0;
 
 const token = localStorage.getItem(TOKEN_KEY);
 let user = null;
 try { user = JSON.parse(localStorage.getItem(USER_KEY) || 'null'); } catch (e) { user = null; }
 if (!token || !user || !ALLOWED.includes(String(user.role).toUpperCase())) {
   window.location.replace('./index.html');
+}
+
+// Chỉ hiện nút "Trang Admin" nếu tài khoản thực sự là ADMIN
+if (user && String(user.role).toUpperCase() === 'ADMIN') {
+  const adminLink = document.getElementById('adminBackLink');
+  if (adminLink) adminLink.style.display = 'inline-flex';
 }
 
 function esc(s) {
@@ -40,21 +50,61 @@ async function api(path, options = {}) {
   return body;
 }
 
-const TABLE_LABEL = { AVAILABLE: 'Trống', BOOKED: 'Đã đặt', OCCUPIED: 'Đang dùng', CLEANING: 'Đang dọn' };
+const TABLE_LABEL = { AVAILABLE: 'Trống', BOOKED: 'Đặt trước', OCCUPIED: 'Đang ăn', CLEANING: 'Cần dọn' };
+
+function renderCleaningAlerts() {
+  const bar = document.getElementById('hostAlertBar');
+  if (!bar) return;
+  const cleaning = tables.filter(t => String(t.calculatedStatus || t.status).toUpperCase() === 'CLEANING');
+  if (cleaning.length > lastCleaningCount && lastCleaningCount >= 0 && cleaning.length > 0) {
+    toast(`🧹 Thông báo: Có ${cleaning.length} bàn cần dọn (${cleaning.map(t => '#' + t.tableNumber).join(', ')})!`);
+  }
+  lastCleaningCount = cleaning.length;
+
+  if (cleaning.length === 0) {
+    bar.innerHTML = '';
+    return;
+  }
+
+  bar.innerHTML = `
+    <div class="cleaning-banner">
+      <div>
+        <strong style="color:#5b21b6; font-size:0.95rem;">
+          <i class="fa-solid fa-broom"></i> THÔNG BÁO DỌN BÀN: Có ${cleaning.length} bàn khách vừa ăn xong cần dọn dẹp!
+        </strong>
+        <div style="font-size:0.84rem; color:#6d28d9; margin-top:2px;">
+          Các bàn cần dọn: <b>${cleaning.map(t => `Bàn #${t.tableNumber}`).join(', ')}</b> — Dọn xong bấm xác nhận để mở lại bàn Trống.
+        </div>
+      </div>
+      <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+        ${cleaning.map(t => `
+          <button type="button" class="btn-clean" data-clean-done="${t.id}">
+            <i class="fa-solid fa-check"></i> Đã dọn Bàn #${esc(t.tableNumber)}
+          </button>
+        `).join('')}
+      </div>
+    </div>
+  `;
+}
 
 function renderTables() {
   const grid = document.getElementById('tables');
   if (!grid) return;
   grid.innerHTML = tables.map(t => {
-    const visualStatus = t.calculatedStatus || t.status || 'AVAILABLE';
+    const visualStatus = String(t.calculatedStatus || t.status || 'AVAILABLE').toUpperCase();
     const isPicked = Number(t.id) === Number(selectedTableId);
+    const hint = visualStatus === 'OCCUPIED'
+      ? '🍽️ Bấm gọi món hộ'
+      : (visualStatus === 'CLEANING' ? '🧹 Bấm dọn xong' : `${esc(t.capacity)} chỗ`);
     return `
       <button type="button" class="tbl ${esc(visualStatus)} ${isPicked ? 'pick' : ''}" data-id="${t.id}" data-status="${esc(visualStatus)}">
         <b>Bàn #${esc(t.tableNumber)}</b>
-        <small>${esc(TABLE_LABEL[visualStatus] || visualStatus)} · ${esc(t.capacity)} chỗ</small>
+        <small>${esc(TABLE_LABEL[visualStatus] || visualStatus)}</small>
+        <small style="opacity:0.88; font-size:0.72rem; margin-top:2px;">${hint}</small>
       </button>
     `;
   }).join('') || '<p class="empty">Chưa có bàn.</p>';
+
   const sel = tables.find(t => Number(t.id) === Number(selectedTableId));
   const hintEl = document.getElementById('pickHint');
   if (hintEl) {
@@ -62,28 +112,19 @@ function renderTables() {
   }
 }
 
-function buildTableOptions(preferredTableId, partySize = 1, allowBookedForResTableId = null) {
-  const assignable = tables.filter(t => {
-    const st = String(t.status || '').toUpperCase();
-    if (st === 'AVAILABLE') return true;
-    if (allowBookedForResTableId && Number(t.id) === Number(allowBookedForResTableId)) return true;
-    if (st === 'BOOKED') return true;
-    return false;
-  });
-
-  if (assignable.length === 0) {
-    return `<option value="">-- Chưa có bàn trống --</option>`;
-  }
-
+function buildTableOptions(preferredTableId, partySize = 1) {
+  const assignable = tables.filter(t => String(t.status || '').toUpperCase() === 'AVAILABLE');
+  if (assignable.length === 0) return `<option value="">-- Chưa có bàn trống --</option>`;
   const targetId = selectedTableId || preferredTableId || assignable.find(t => Number(t.capacity) >= Number(partySize))?.id || assignable[0]?.id;
-
   return assignable.map(t => {
     const isSel = Number(t.id) === Number(targetId);
-    const stText = TABLE_LABEL[t.status] || t.status;
-    return `<option value="${t.id}" ${isSel ? 'selected' : ''}>Bàn #${esc(t.tableNumber)} (${esc(t.capacity)} chỗ - ${esc(stText)})</option>`;
+    return `<option value="${t.id}" ${isSel ? 'selected' : ''}>Bàn #${esc(t.tableNumber)} (${esc(t.capacity)} chỗ - Trống)</option>`;
   }).join('');
 }
 
+// TÁCH BẠCH RẠCH RÒI:
+// - PENDING: chỉ hiện nút "Duyệt" & "Hủy" (không nhảy cóc sang Nhận bàn, không tự đổi bàn khách đã chọn!)
+// - CONFIRMED: chỉ hiện nút "Nhận bàn (Check-in)" & "Hủy" (đúng bàn khách đặt)
 function renderReservations(list) {
   const container = document.getElementById('reservations');
   if (!container) return;
@@ -100,28 +141,30 @@ function renderReservations(list) {
       <div class="item">
         <div class="top">
           <b>#${r.id} · ${esc(r.guestName)} (${esc(r.numberOfGuests)} khách)</b>
-          <span class="pill ${esc(st)}">${st === 'CONFIRMED' ? 'Đã xác nhận' : 'Chờ xác nhận'}</span>
+          <span class="pill ${esc(st)}">${st === 'CONFIRMED' ? '✅ Đã duyệt (Đặt trước)' : '⏳ Chờ duyệt'}</span>
         </div>
         <div class="meta">
-          <i class="fa-regular fa-clock"></i> ${when} · <i class="fa-solid fa-phone"></i> ${esc(r.guestPhone)}
-          ${assignedTable ? ` · <b>Bàn gán: #${esc(assignedTable)}</b>` : ''}
+          <i class="fa-regular fa-clock"></i> Giờ hẹn: <b>${when}</b> · <i class="fa-solid fa-phone"></i> ${esc(r.guestPhone)}
+          ${assignedTable ? ` · <b style="color:#1d4ed8">Bàn khách đặt: #${esc(assignedTable)}</b>` : ''}
         </div>
         ${r.note ? `<div class="meta">📝 "${esc(r.note)}"</div>` : ''}
         <div class="actions">
-          <select class="table-picker" data-res-table="${r.id}" title="Chọn bàn để Check-in cho khách">
-            ${buildTableOptions(r.table_id, r.numberOfGuests, r.table_id)}
-          </select>
-          ${st === 'PENDING' ? `<button type="button" class="primary" data-confirm-res="${r.id}"><i class="fa-solid fa-check"></i> Duyệt</button>` : ''}
-          <button type="button" class="ok" data-checkin="${r.id}">
-            <i class="fa-solid fa-user-check"></i> Check-in nhận bàn
-          </button>
+          ${st === 'PENDING' ? `
+            <button type="button" class="primary" data-confirm-res="${r.id}">
+              <i class="fa-solid fa-check"></i> Duyệt đặt bàn (→ Đặt trước)
+            </button>
+          ` : `
+            <button type="button" class="ok" data-checkin="${r.id}">
+              <i class="fa-solid fa-user-check"></i> Nhận bàn #${esc(assignedTable)} (→ Đang ăn)
+            </button>
+          `}
           <button type="button" class="danger" data-cancel-res="${r.id}">
-            <i class="fa-solid fa-xmark"></i> Hủy
+            <i class="fa-solid fa-xmark"></i> Hủy lịch
           </button>
         </div>
       </div>
     `;
-  }).join('') || '<p class="empty">Không có lịch đặt bàn nào đang chờ Check-in.</p>';
+  }).join('') || '<p class="empty">Không có lịch đặt bàn nào đang chờ xử lý.</p>';
 }
 
 function renderWaitlist(list) {
@@ -139,15 +182,12 @@ function renderWaitlist(list) {
           <i class="fa-solid fa-phone"></i> ${esc(w.guestPhone)} · Đã chờ ${w.waitedMinutes || 0} phút · Ước tính ${w.estimatedWaitMinutes || 5} phút
           ${w.note ? ` · 📝 ${esc(w.note)}` : ''}
         </div>
-        <div class="meta">
-          ${w.suggestedTable ? `Gợi ý bàn phù hợp: <b style="color:#16a34a">Bàn #${esc(w.suggestedTable.tableNumber)} (${esc(w.suggestedTable.capacity)} chỗ)</b>` : '<span style="color:#d97706">Chọn bàn trống bên dưới để xếp khách</span>'}
-        </div>
         <div class="actions">
           <select class="table-picker" data-wl-table="${w.id}" title="Chọn bàn trống cho khách hàng chờ">
             ${buildTableOptions(preferredId, w.partySize)}
           </select>
           <button type="button" data-notify="${w.id}"><i class="fa-solid fa-bell"></i> Báo khách</button>
-          <button type="button" class="ok" data-seat="${w.id}"><i class="fa-solid fa-chair"></i> Check-in / Xếp bàn</button>
+          <button type="button" class="ok" data-seat="${w.id}"><i class="fa-solid fa-chair"></i> Xếp bàn</button>
           <button type="button" class="danger" data-wstatus="${w.id}" data-to="NO_SHOW">Không đến</button>
           <button type="button" class="danger" data-wstatus="${w.id}" data-to="CANCELLED">Huỷ</button>
         </div>
@@ -156,9 +196,107 @@ function renderWaitlist(list) {
   }).join('') || '<p class="empty">Hàng chờ hiện đang trống.</p>';
 }
 
+/*==================================================
+        GỌI MÓN HỘ KHÁCH TẠI BÀN (LỄ TÂN / PHỤC VỤ)
+==================================================*/
+async function openHostOrderModal(table) {
+  hostOrderTable = table;
+  hostOrderCart = {};
+  document.getElementById('hostOrderTitle').textContent = `🍽️ Gọi món hộ cho Bàn #${table.tableNumber}`;
+  document.getElementById('hostOrderNote').value = '';
+  document.getElementById('hostOrderSearch').value = '';
+
+  if (productsList.length === 0) {
+    try {
+      const prods = await api('/api/products?available=true');
+      productsList = Array.isArray(prods) ? prods : [];
+    } catch (e) {
+      toast('Không tải được danh sách món: ' + e.message);
+      return;
+    }
+  }
+  renderHostOrderDishes();
+  document.getElementById('hostOrderModal').style.display = 'flex';
+}
+
+function closeHostOrderModal() {
+  document.getElementById('hostOrderModal').style.display = 'none';
+  hostOrderTable = null;
+  hostOrderCart = {};
+}
+
+function renderHostOrderDishes() {
+  const kw = (document.getElementById('hostOrderSearch')?.value || '').trim().toLowerCase();
+  const listEl = document.getElementById('hostOrderDishList');
+  if (!listEl) return;
+
+  const filtered = productsList.filter(p => !kw || String(p.name || '').toLowerCase().includes(kw));
+  listEl.innerHTML = filtered.map(p => {
+    const qty = Number(hostOrderCart[p.id] || 0);
+    return `
+      <div class="dish-row">
+        <div>
+          <div style="font-weight:700; font-size:0.9rem;">${esc(p.name)}</div>
+          <div style="font-size:0.8rem; color:#2563eb; font-weight:700;">${Number(p.price || 0).toLocaleString('vi-VN')} ₫</div>
+        </div>
+        <div class="qty-ctrl">
+          <button type="button" data-host-qty="-1" data-pid="${p.id}">-</button>
+          <strong style="min-width:24px; text-align:center;">${qty}</strong>
+          <button type="button" data-host-qty="1" data-pid="${p.id}">+</button>
+        </div>
+      </div>
+    `;
+  }).join('') || '<p class="empty">Không tìm thấy món ăn phù hợp.</p>';
+
+  let count = 0;
+  let total = 0;
+  for (const [pid, qty] of Object.entries(hostOrderCart)) {
+    if (qty <= 0) continue;
+    const p = productsList.find(x => String(x.id) === String(pid));
+    if (p) {
+      count += qty;
+      total += qty * Number(p.price || 0);
+    }
+  }
+  document.getElementById('hostOrderCount').textContent = String(count);
+  document.getElementById('hostOrderTotal').textContent = `${total.toLocaleString('vi-VN')} ₫`;
+}
+
+document.getElementById('hostOrderSearch')?.addEventListener('input', renderHostOrderDishes);
+document.getElementById('closeHostOrderModal')?.addEventListener('click', closeHostOrderModal);
+document.getElementById('cancelHostOrderBtn')?.addEventListener('click', closeHostOrderModal);
+document.getElementById('submitHostOrderBtn')?.addEventListener('click', async () => {
+  if (!hostOrderTable) return;
+  const items = Object.entries(hostOrderCart)
+    .filter(([, q]) => q > 0)
+    .map(([pid, qty]) => ({ product_id: Number(pid), quantity: Number(qty), note: '' }));
+  if (items.length === 0) {
+    toast('Vui lòng chọn ít nhất 1 món ăn!');
+    return;
+  }
+  const note = document.getElementById('hostOrderNote')?.value?.trim() || '';
+  try {
+    const res = await api('/api/orders', {
+      method: 'POST',
+      body: JSON.stringify({
+        table_id: hostOrderTable.id,
+        customerType: hostOrderTable.activeReservation?.user_id ? 'MEMBER' : 'GUEST',
+        user_id: hostOrderTable.activeReservation?.user_id || null,
+        items,
+        note: `[Lễ tân gọi món hộ]${note ? ' ' + note : ''}`
+      })
+    });
+    toast(res?.message || `Đã gửi đơn gọi món hộ cho Bàn #${hostOrderTable.tableNumber} xuống Bếp!`);
+    closeHostOrderModal();
+    refresh();
+  } catch (err) {
+    toast(err.message || 'Không thể tạo đơn gọi món hộ');
+  }
+});
+
 async function refresh() {
-  // Tránh làm mất focus khi người dùng đang mở dropdown chọn bàn
-  if (document.activeElement && document.activeElement.matches('select.table-picker, #wlForm input')) {
+  const modalOpen = document.getElementById('hostOrderModal')?.style.display === 'flex';
+  if (modalOpen || (document.activeElement && document.activeElement.matches('select.table-picker, #wlForm input'))) {
     return;
   }
   try {
@@ -167,9 +305,10 @@ async function refresh() {
     reservationsList = Array.isArray(r) ? r : [];
     waitlistList = Array.isArray(w) ? w : [];
 
-    if (selectedTableId && !tables.some(x => Number(x.id) === Number(selectedTableId) && ['AVAILABLE', 'BOOKED'].includes(String(x.status).toUpperCase()))) {
+    if (selectedTableId && !tables.some(x => Number(x.id) === Number(selectedTableId) && String(x.status).toUpperCase() === 'AVAILABLE')) {
       selectedTableId = null;
     }
+    renderCleaningAlerts();
     renderTables();
     renderReservations(reservationsList);
     renderWaitlist(waitlistList);
@@ -183,30 +322,24 @@ document.getElementById('tables').addEventListener('click', async e => {
   if (!btn) return;
   const id = Number(btn.dataset.id);
   const status = String(btn.dataset.status || '').toUpperCase();
+  const tableObj = tables.find(t => Number(t.id) === id);
 
   if (status === 'CLEANING') {
     try {
       await api(`/api/tables/${id}/status`, { method: 'PUT', body: JSON.stringify({ status: 'AVAILABLE' }) });
-      toast('Đã dọn xong! Bàn đã chuyển sang Trống.');
+      toast(`Đã dọn xong Bàn #${tableObj?.tableNumber || id}! Bàn đã trở về Trống.`);
     } catch (err) { toast(err.message); }
     return refresh();
   }
 
-  if (status === 'OCCUPIED') {
-    if (confirm('Chuyển bàn đang dùng này sang trạng thái Đang dọn (CLEANING)?')) {
-      try {
-        await api(`/api/tables/${id}/status`, { method: 'PUT', body: JSON.stringify({ status: 'CLEANING' }) });
-        toast('Đã chuyển bàn sang trạng thái Đang dọn.');
-      } catch (err) { toast(err.message); }
-      return refresh();
-    }
+  if (status === 'OCCUPIED' && tableObj) {
+    openHostOrderModal(tableObj);
     return;
   }
 
-  if (status === 'AVAILABLE' || status === 'BOOKED') {
+  if (status === 'AVAILABLE') {
     selectedTableId = Number(selectedTableId) === id ? null : id;
     renderTables();
-    // Đồng bộ tất cả dropdown chọn bàn theo bàn vừa click trên sơ đồ
     if (selectedTableId) {
       document.querySelectorAll('select.table-picker').forEach(sel => {
         if ([...sel.options].some(opt => Number(opt.value) === Number(selectedTableId))) {
@@ -234,23 +367,32 @@ document.getElementById('btnRefresh')?.addEventListener('click', () => refresh()
 document.addEventListener('click', async e => {
   const b = e.target.closest('button');
   if (!b) return;
+
+  if (b.dataset.hostQty && b.dataset.pid) {
+    const pid = b.dataset.pid;
+    const delta = Number(b.dataset.hostQty);
+    hostOrderCart[pid] = Math.max(0, Number(hostOrderCart[pid] || 0) + delta);
+    renderHostOrderDishes();
+    return;
+  }
+
   try {
-    if (b.dataset.confirmRes) {
+    if (b.dataset.cleanDone) {
+      await api(`/api/tables/${b.dataset.cleanDone}/status`, { method: 'PUT', body: JSON.stringify({ status: 'AVAILABLE' }) });
+      toast('Đã xác nhận dọn bàn xong! Bàn sẵn sàng đón khách mới.');
+    } else if (b.dataset.confirmRes) {
       const r = await api(`/api/reservations/${b.dataset.confirmRes}/confirm`, { method: 'PUT' });
-      toast(r?.message || 'Đã duyệt lịch đặt bàn');
+      toast(r?.message || 'Đã duyệt đặt bàn!');
     } else if (b.dataset.checkin) {
-      const resId = b.dataset.checkin;
-      const selectEl = document.querySelector(`select[data-res-table="${resId}"]`);
-      const chosenTableId = selectEl?.value ? Number(selectEl.value) : (selectedTableId || null);
-      const r = await api(`/api/reservations/${resId}/check-in`, {
-        method: 'PUT',
-        body: JSON.stringify({ force: true, table_id: chosenTableId })
-      });
-      toast(r?.message || 'Đã Check-in nhận bàn thành công!');
-      selectedTableId = null;
+      const r = await api(`/api/reservations/${b.dataset.checkin}/check-in`, { method: 'PUT' });
+      toast(r?.message || 'Đã xác nhận nhận bàn thành công!');
     } else if (b.dataset.cancelRes) {
-      if (!confirm('Bạn chắc chắn muốn hủy lịch đặt bàn này?')) return;
-      const r = await api(`/api/reservations/${b.dataset.cancelRes}/cancel`, { method: 'PUT' });
+      const reason = prompt('Nhập lý do hủy lịch đặt bàn (VD: Khách báo bận, không đến):', 'Khách báo hủy');
+      if (reason === null) return;
+      const r = await api(`/api/reservations/${b.dataset.cancelRes}/cancel`, {
+        method: 'PUT',
+        body: JSON.stringify({ reason: reason.trim() || 'Lễ tân hủy lịch' })
+      });
       toast(r?.message || 'Đã hủy lịch đặt bàn');
     } else if (b.dataset.notify) {
       const r = await api(`/api/waitlist/${b.dataset.notify}/notify`, { method: 'PUT' });

@@ -453,6 +453,7 @@ async function loadHeader() {
 
 updateHeader();
 setupMobileNav();
+highlightActiveNavLink();
 
 // Load điểm sau khi header đã được render
 await loadHeaderPoints();
@@ -521,6 +522,29 @@ function setupMobileNav() {
 }
 
 /*==================================================
+        ACTIVE TAB HIGHLIGHT & SMOOTH TRANSITION
+==================================================*/
+function highlightActiveNavLink() {
+    const nav = document.getElementById("mainNav") || document.querySelector(".header nav");
+    if (!nav) return;
+
+    const pathFile = (window.location.pathname.split("/").pop() || "index.html").toLowerCase();
+    const links = nav.querySelectorAll("a");
+    links.forEach(a => {
+        a.classList.remove("nav-active");
+        a.removeAttribute("aria-current");
+        const href = (a.getAttribute("href") || "").toLowerCase();
+        if (pathFile === "order.html" && a.id === "qrNavLink") {
+            a.classList.add("nav-active");
+            a.setAttribute("aria-current", "page");
+        } else if (href && href !== "#" && (href === pathFile || (pathFile === "" && href === "index.html"))) {
+            a.classList.add("nav-active");
+            a.setAttribute("aria-current", "page");
+        }
+    });
+}
+
+/*==================================================
                 QR BUTTON EVENTS
 ==================================================*/
 
@@ -534,7 +558,7 @@ document.addEventListener("click", function (e) {
         if (typeof openQrScanner === "function") {
             openQrScanner(qrTrigger);
         } else {
-            window.location.href = "index.html#open-qr";
+            window.location.href = "order.html";
         }
         return;
     }

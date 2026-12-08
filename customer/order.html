@@ -1,26 +1,113 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="vi">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Đặt món - FutureSuShi</title>
-    <link rel="stylesheet" href="./css/styles.css" />
-    <link rel="stylesheet" href="./css/layout.css" />
-    <script>
-      // Tự động chuyển tiếp sang trang Thực đơn chính (giữ nguyên tham số QR / bàn nếu có)
-      (function () {
-        var search = window.location.search || '';
-        window.location.replace('menu.html' + search);
-      })();
-    </script>
-  </head>
-  <body>
-    <main style="min-height:100vh; display:grid; place-items:center; padding:24px; text-align:center;">
-      <div class="card" style="padding:36px 28px; max-width:460px;">
-        <h1 style="margin-bottom:12px;">Đang chuyển đến Thực đơn FutureSuShi...</h1>
-        <p style="color:var(--muted); margin-bottom:20px;">Nếu trình duyệt không tự chuyển trang, hãy bấm nút bên dưới.</p>
-        <a href="menu.html" class="btn btn-primary">Mở Thực đơn & Đặt món</a>
-      </div>
-    </main>
-  </body>
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FutureSuShi | Gọi món tại bàn (QR)</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css">
+    <link rel="stylesheet" href="./css/styles.css">
+    <link rel="stylesheet" href="./css/layout.css">
+    <link rel="stylesheet" href="./css/menu.css">
+    <link rel="stylesheet" href="./css/qr.css">
+    <link rel="stylesheet" href="./css/responsive.css">
+</head>
+
+<body data-menu-mode="qr-order">
+
+<div class="ambient ambient-left"></div>
+<div class="ambient ambient-right"></div>
+
+<div id="header-container"></div>
+
+<main class="section">
+
+    <div class="section-title">
+        <span>QR TABLE ORDERING</span>
+        <h2>Gọi món tại bàn <span id="activeQrTableBadge" style="color:#facc15;"></span></h2>
+        <p id="orderSubtitleText">Quét mã QR tại bàn ăn để gửi món trực tiếp xuống Bếp và theo dõi tiến độ chế biến theo thời gian thực.</p>
+    </div>
+
+    <!-- Cổng khóa: chỉ cho gọi món khi đã xác thực đúng mã QR của bàn -->
+    <div id="qrRequiredGate" style="display:none; max-width:540px; margin:0 auto 24px; padding:28px 24px; border-radius:18px; background:rgba(24,24,28,0.94); border:1px solid rgba(250,204,21,0.35); text-align:center;">
+        <div style="font-size:44px; margin-bottom:10px;">📷</div>
+        <h3 style="margin:0 0 8px; color:#fff;">Vui lòng quét mã QR trên bàn ăn</h3>
+        <p id="qrGateReason" style="color:#a1a1aa; font-size:14px; line-height:1.55; margin-bottom:18px;">
+            Để đảm bảo đơn hàng được phục vụ đúng bàn của bạn, hệ thống chỉ mở giỏ gọi món sau khi xác thực mã QR tại bàn. Nếu không quét được QR, bạn có thể nhờ nhân viên Lễ tân/Phục vụ gọi món hộ nhé!
+        </p>
+        <div style="display:flex; flex-wrap:wrap; gap:10px; justify-content:center;">
+            <button type="button" id="openQrFromOrderGateBtn" class="btn btn-primary">
+                <i class="fa-solid fa-qrcode"></i> Quét mã QR ngay
+            </button>
+            <a href="booking.html" class="btn btn-secondary" style="text-decoration:none;">
+                <i class="fa-solid fa-calendar-check"></i> Đặt bàn trước
+            </a>
+            <a href="menu.html" class="btn btn-secondary" style="text-decoration:none;">
+                <i class="fa-solid fa-book-open"></i> Xem Thực đơn
+            </a>
+        </div>
+    </div>
+
+    <!-- Khu vực gọi món khi đã xác thực bàn QR -->
+    <div id="qrOrderWorkspace" style="display:none;">
+        <div class="menu-toolbar">
+            <input id="searchInput" type="text" placeholder="🔍 Tìm món ăn...">
+            <select id="categorySelect" aria-label="Lọc danh mục món ăn">
+                <option value="">Tất cả danh mục</option>
+            </select>
+        </div>
+
+        <div class="menu-layout">
+            <section id="productGrid" class="product-grid"></section>
+
+            <aside class="cart-panel">
+                <h3>🛒 Giỏ gọi món <span id="cartTableTag" style="font-size:13px; color:#38bdf8; font-weight:700;"></span></h3>
+                <div id="cartItems"></div>
+                <div class="cart-total">
+                    Tổng:
+                    <span id="totalPrice">0đ</span>
+                </div>
+                <button id="checkoutBtn" class="btn btn-primary btn-block">
+                    Gửi đơn xuống Bếp
+                </button>
+            </aside>
+        </div>
+    </div>
+
+</main>
+
+<!-- QR SCANNER MODAL -->
+<div id="qrModal" class="qr-modal hidden" role="dialog" aria-modal="true" aria-labelledby="qrModalTitle">
+    <div class="qr-modal-box">
+        <button type="button" id="closeQrModal" class="qr-close" aria-label="Đóng khung quét QR">✕</button>
+        <h3 id="qrModalTitle"><i class="fa-solid fa-qrcode"></i> Quét mã QR tại bàn</h3>
+        <p class="qr-desc">Đưa camera vào mã QR đặt trên bàn ăn của bạn để mở thẳng giao diện gọi món.</p>
+        <div id="qr-reader" class="qr-reader"></div>
+        <div id="qr-status" class="qr-status">Đang khởi động camera...</div>
+        <div style="margin-top:10px; display:flex; justify-content:center;">
+            <label for="qrFileInput" class="btn btn-secondary" style="cursor:pointer; font-size:13px; padding:8px 14px;">
+                <i class="fa-solid fa-image"></i> Chụp / Chọn ảnh mã QR từ điện thoại
+            </label>
+            <input type="file" id="qrFileInput" accept="image/*" capture="environment" style="display:none;">
+        </div>
+        <div class="qr-manual">
+            <input type="text" id="qrLinkInput" placeholder="Hoặc dán link QR / nhập mã bàn (VD: TABLE_1)...">
+            <button type="button" id="qrLinkBtn" class="btn btn-primary">Mở bàn</button>
+        </div>
+    </div>
+</div>
+
+<footer class="footer">
+    <div class="footer-bottom">© 2026 FutureSuShi — 128 Lê Lợi, Phường Bến Thành, Quận 1, TP. Hồ Chí Minh</div>
+</footer>
+
+<script src="https://unpkg.com/html5-qrcode"></script>
+<script src="./js/app.js"></script>
+<script src="./js/qr.js"></script>
+<script src="./js/menu.js"></script>
+
+</body>
 </html>

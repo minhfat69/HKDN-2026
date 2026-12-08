@@ -2,47 +2,23 @@
 <html lang="vi">
 
 <head>
-
     <meta charset="UTF-8">
-
-    <meta name="viewport"
-          content="width=device-width, initial-scale=1.0">
-
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>FutureSuShi | Thực đơn</title>
-
-    <!-- Google Font -->
-
-    <link rel="preconnect"
-          href="https://fonts.googleapis.com">
-
-    <link rel="preconnect"
-          href="https://fonts.gstatic.com"
-          crossorigin>
-
-    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&display=swap"
-          rel="stylesheet">
-
-    <!-- FontAwesome -->
-
-    <link rel="stylesheet"
-          href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css">
-
-    <!-- CSS -->
-
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css">
     <link rel="stylesheet" href="./css/styles.css">
-
     <link rel="stylesheet" href="./css/layout.css">
-
     <link rel="stylesheet" href="./css/menu.css">
-
+    <link rel="stylesheet" href="./css/qr.css">
     <link rel="stylesheet" href="./css/responsive.css">
-
 </head>
 
-<body>
+<body data-menu-mode="catalog">
 
 <div class="ambient ambient-left"></div>
-
 <div class="ambient ambient-right"></div>
 
 <div id="header-container"></div>
@@ -50,117 +26,69 @@
 <main class="section">
 
     <div class="section-title">
-
-        <span>
-
-            MENU
-
-        </span>
-
-        <h2>
-
-            Thực đơn FutureSuShi
-
-        </h2>
-
-        <p>
-
-            Khám phá những món ăn Nhật Bản được yêu thích nhất.
-
-        </p>
-
+        <span>MENU</span>
+        <h2>Thực đơn FutureSuShi</h2>
+        <p>Khám phá thực đơn Nhật Bản tươi ngon mỗi ngày. Để gọi món, vui lòng đặt bàn trước hoặc quét mã QR ngay tại bàn khi đến quán.</p>
     </div>
 
+    <!-- Banner tách bạch Thực đơn xem món vs Đặt bàn / Quét QR gọi món -->
+    <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:16px 20px; border-radius:16px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.1); margin-bottom:24px;">
+        <div style="font-size:14px; color:#cbd5e1; line-height:1.5;">
+            <strong style="color:#fff;">🍣 Bạn muốn thưởng thức ngay?</strong>
+            Đặt bàn trước để giữ chỗ đẹp, hoặc quét mã <strong>QR tại bàn</strong> để mở giao diện gọi món trực tiếp xuống Bếp.
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:10px;">
+            <a href="booking.html" class="btn btn-primary" style="text-decoration:none;">
+                <i class="fa-solid fa-calendar-check"></i> Đặt bàn trước
+            </a>
+            <button type="button" id="openQrFromMenuBtn" class="btn btn-secondary">
+                <i class="fa-solid fa-qrcode"></i> Quét QR tại bàn để gọi món
+            </button>
+        </div>
+    </div>
 
     <div class="menu-toolbar">
+        <input id="searchInput" type="text" placeholder="🔍 Tìm món ăn yêu thích...">
+        <select id="categorySelect" aria-label="Lọc theo danh mục món ăn">
+            <option value="">Tất cả danh mục</option>
+        </select>
+    </div>
 
-    <input
-
-        id="searchInput"
-
-        type="text"
-
-        placeholder="🔍 Tìm món ăn...">
-
-    <select id="categorySelect">
-
-        <option value="">
-
-            Tất cả danh mục
-
-        </option>
-
-    </select>
-
-</div>
-
-
-
-<div class="menu-layout">
-
-    <section
-        id="productGrid"
-        class="product-grid">
-
+    <!-- Thực đơn xem món toàn màn hình (không còn giỏ hàng đặt tự do) -->
+    <section id="productGrid" class="product-grid" style="grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));">
     </section>
-
-
-    <aside class="cart-panel">
-
-    <h3>
-
-        🛒 Giỏ hàng
-
-    </h3>
-
-    <div id="cartItems">
-
-    </div>
-
-    <div class="cart-total">
-
-        Tổng:
-
-        <span id="totalPrice">
-
-            0đ
-
-        </span>
-
-    </div>
-
-    <button
-
-        id="checkoutBtn"
-
-        class="btn btn-primary btn-block">
-
-        Đặt món
-
-    </button>
-
-</aside>
-
-</div>
 
 </main>
 
-
-<footer class="footer">
-
-<div class="footer-bottom">
-
-© 2026 FutureSuShi
-
+<!-- QR SCANNER MODAL -->
+<div id="qrModal" class="qr-modal hidden" role="dialog" aria-modal="true" aria-labelledby="qrModalTitle">
+    <div class="qr-modal-box">
+        <button type="button" id="closeQrModal" class="qr-close" aria-label="Đóng khung quét QR">✕</button>
+        <h3 id="qrModalTitle"><i class="fa-solid fa-qrcode"></i> Quét mã QR tại bàn</h3>
+        <p class="qr-desc">Đưa camera vào mã QR đặt trên bàn ăn của bạn để mở thẳng giao diện gọi món cho đúng bàn.</p>
+        <div id="qr-reader" class="qr-reader"></div>
+        <div id="qr-status" class="qr-status">Đang khởi động camera...</div>
+        <div style="margin-top:10px; display:flex; justify-content:center;">
+            <label for="qrFileInput" class="btn btn-secondary" style="cursor:pointer; font-size:13px; padding:8px 14px;">
+                <i class="fa-solid fa-image"></i> Chụp / Chọn ảnh mã QR từ điện thoại
+            </label>
+            <input type="file" id="qrFileInput" accept="image/*" capture="environment" style="display:none;">
+        </div>
+        <div class="qr-manual">
+            <input type="text" id="qrLinkInput" placeholder="Hoặc dán link QR / nhập mã bàn (VD: TABLE_1)...">
+            <button type="button" id="qrLinkBtn" class="btn btn-primary">Mở bàn</button>
+        </div>
+    </div>
 </div>
 
+<footer class="footer">
+    <div class="footer-bottom">© 2026 FutureSuShi — 128 Lê Lợi, Phường Bến Thành, Quận 1, TP. Hồ Chí Minh</div>
 </footer>
 
+<script src="https://unpkg.com/html5-qrcode"></script>
 <script src="./js/app.js"></script>
-
+<script src="./js/qr.js"></script>
 <script src="./js/menu.js"></script>
 
 </body>
-
 </html>
-
