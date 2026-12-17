@@ -64,17 +64,23 @@ function formatTime(dateVal) {
   return d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
 }
 
-// Map order status to kitchen board columns:
-// - PENDING / CONFIRMED -> Chờ chế biến (todo)
-// - PREPARING -> Đang làm (doing)
-// - READY -> Hoàn thành / Sẵn sàng (done)
-// - COMPLETED / CANCELLED -> null (Không hiển thị trên bảng Bếp để tránh đầy màn hình)
-function getBoardState(order) {
-  const st = String(order.status || '').toUpperCase();
-  if (['PENDING', 'CONFIRMED'].includes(st)) return 'todo';
-  if (['PREPARING'].includes(st)) return 'doing';
-  if (['READY'].includes(st)) return 'done';
+// Map item status to kitchen board columns:
+// - PENDING_APPROVAL / SERVED / CANCELLED -> null (Không hiển thị trên bảng Bếp)
+// - WAITING -> Chờ chế biến (todo)
+// - COOKING -> Đang làm (doing)
+// - DONE -> Hoàn thành / Sẵn sàng bưng ra bàn (done)
+function getItemBoardState(item) {
+  const st = String(item?.status || 'WAITING').toUpperCase();
+  if (st === 'WAITING') return 'todo';
+  if (st === 'COOKING') return 'doing';
+  if (st === 'DONE') return 'done';
   return null;
+}
+
+function showKitchenToast(type, message) {
+  if (typeof window.uiToast === 'function') {
+    window.uiToast({ type, message });
+  }
 }
 
 function renderBoard(orders) {
@@ -94,8 +100,12 @@ function renderBoard(orders) {
   const q = (state.searchQuery || '').trim().toLowerCase();
   const dateFilter = state.dateFilter;
 
-  // 1. Filter by Date (Hiển thị theo ngày đã chọn)
-  let filtered = list;
+  // 1. Chỉ lấy đơn chưa thanh toán xong / chưa hủy và lọc theo ngày
+  let filtered = list.filter(order => {
+    const ost = String(order.status || '').toUpperCase();
+    return ost !== 'COMPLETED' && ost !== 'CANCELLED';
+  });
+
   if (dateFilter) {
     filtered = filtered.filter(order => {
       const rawDate = order.created_at || order.createdAt || order.orderDate || order.updated_at || order.updatedAt;
@@ -116,14 +126,37 @@ function renderBoard(orders) {
     });
   }
 
-  // 3. Group by Kanban Column (Chỉ gom PENDING/CONFIRMED, PREPARING, READY; loại trừ COMPLETED & CANCELLED)
-  const grouped = filtered.reduce((acc, order) => {
-    const boardKey = getBoardState(order);
-    if (boardKey && acc[boardKey]) {
-      acc[boardKey].push(order);
+  // 3. Tách từng thẻ KDS theo từng lượt gọi (roundNumber) & trạng thái món (order_items.status)
+  // Tránh gộp món khách gọi thêm ở lượt sau vào thẻ đã nằm ở cột Hoàn thành
+  const grouped = { todo: [], doing: [], done: [] };
+
+  filtered.forEach(order => {
+    const items = Array.isArray(order.OrderItems) ? order.OrderItems : [];
+    const bucketMap = new Map();
+
+    items.forEach(item => {
+      const col = getItemBoardState(item);
+      if (!col) return; // Bỏ qua PENDING_APPROVAL, SERVED, CANCELLED
+      const roundNum = Number(item.roundNumber || 1);
+      const key = `${roundNum}::${col}`;
+      if (!bucketMap.has(key)) {
+        bucketMap.set(key, { order, roundNumber: roundNum, col, items: [] });
+      }
+      bucketMap.get(key).items.push(item);
+    });
+
+    for (const card of bucketMap.values()) {
+      grouped[card.col].push(card);
     }
-    return acc;
-  }, { todo: [], doing: [], done: [] });
+  });
+
+  // Sort cards within each column: older orders first, then roundNumber ascending
+  Object.keys(grouped).forEach(col => {
+    grouped[col].sort((a, b) => {
+      if (a.order.id !== b.order.id) return Number(a.order.id) - Number(b.order.id);
+      return Number(a.roundNumber) - Number(b.roundNumber);
+    });
+  });
 
   // Update Counters
   if (document.querySelector('#todo-count')) document.querySelector('#todo-count').textContent = String(grouped.todo.length);
@@ -131,22 +164,22 @@ function renderBoard(orders) {
   if (document.querySelector('#done-count')) document.querySelector('#done-count').textContent = String(grouped.done.length);
 
   // Render each column
-  Object.entries(grouped).forEach(([key, items]) => {
-    if (!items.length) {
-      let emptyText = 'Chưa có món trong danh mục này';
-      if (key === 'done') emptyText = 'Chưa có món Sẵn sàng (READY)';
+  Object.entries(grouped).forEach(([key, cards]) => {
+    if (!cards.length) {
+      let emptyText = 'Chưa có lượt món trong danh mục này';
+      if (key === 'done') emptyText = 'Chưa có lượt món đã nấu xong chờ bưng ra bàn';
       boards[key].innerHTML = `<div class="empty-note"><i class="fa-solid fa-inbox" style="font-size:1.5rem; display:block; margin-bottom:0.4rem; color:#cbd5e1"></i>${emptyText}</div>`;
       return;
     }
 
-    boards[key].innerHTML = items.map(order => {
+    boards[key].innerHTML = cards.map(card => {
+      const { order, roundNumber, items: roundItems } = card;
       const tableNumber = order.RestaurantTable?.tableNumber || order.table?.tableNumber || order.tableNumber || order.table_id || '-';
       const customerName = order.User?.fullName || (order.user_id ? `#${order.user_id}` : 'Khách vãng lai');
-      const rawDate = order.created_at || order.createdAt || order.orderDate || order.updated_at || order.updatedAt;
+      const rawDate = roundItems[0]?.created_at || roundItems[0]?.createdAt || order.created_at || order.createdAt || order.updated_at;
       const timeDisplay = formatTime(rawDate);
-      const orderItems = order.OrderItems || [];
 
-      const itemsList = orderItems.map(item => `
+      const itemsList = roundItems.map(item => `
         <div style="display:flex; justify-content:space-between; align-items:center; gap:0.4rem; padding:0.4rem 0; border-bottom:1.5px dashed rgba(115,118,134,0.12)">
           <div style="min-width:0; flex:1">
             <strong style="color:#111c2d; font-size:0.95rem">${escapeHtml(item.Product?.name || `#${item.product_id}`)}</strong>
@@ -167,8 +200,8 @@ function renderBoard(orders) {
       if (key === 'todo') {
         actionBtn = `
           <div style="display:grid; grid-template-columns:1fr auto; gap:0.4rem; margin-top:0.8rem">
-            <button type="button" class="btn btn-primary btn-small" data-action="update-kitchen-status" data-id="${order.id}" data-target="PREPARING" style="background:linear-gradient(135deg, #e11d48, #f43f5e); font-weight:800">
-              <i class="fa-solid fa-fire"></i> Bắt đầu làm món
+            <button type="button" class="btn btn-primary btn-small" data-action="update-round-status" data-order-id="${order.id}" data-round="${roundNumber}" data-target="COOKING" style="background:linear-gradient(135deg, #e11d48, #f43f5e); font-weight:800">
+              <i class="fa-solid fa-fire"></i> Bắt đầu nấu (Lượt ${roundNumber})
             </button>
             <button type="button" class="btn btn-danger btn-small" data-action="kitchen-cancel-order" data-id="${order.id}" style="background:#fee2e2; color:#dc2626; border:1px solid #fecaca; font-weight:800" title="Hủy toàn bộ đơn do hết món">
               <i class="fa-solid fa-ban"></i> Hủy đơn
@@ -178,8 +211,8 @@ function renderBoard(orders) {
       } else if (key === 'doing') {
         actionBtn = `
           <div style="display:grid; grid-template-columns:1fr auto; gap:0.4rem; margin-top:0.8rem">
-            <button type="button" class="btn btn-primary btn-small" data-action="update-kitchen-status" data-id="${order.id}" data-target="READY" style="background:linear-gradient(135deg, #10b981, #059669); font-weight:800">
-              <i class="fa-solid fa-circle-check"></i> Báo Hoàn thành (READY)
+            <button type="button" class="btn btn-primary btn-small" data-action="update-round-status" data-order-id="${order.id}" data-round="${roundNumber}" data-target="DONE" style="background:linear-gradient(135deg, #10b981, #059669); font-weight:800">
+              <i class="fa-solid fa-circle-check"></i> Báo Hoàn thành (Lượt ${roundNumber})
             </button>
             <button type="button" class="btn btn-danger btn-small" data-action="kitchen-cancel-order" data-id="${order.id}" style="background:#fee2e2; color:#dc2626; border:1px solid #fecaca; font-weight:800" title="Hủy toàn bộ đơn do hết món">
               <i class="fa-solid fa-ban"></i> Hủy đơn
@@ -188,16 +221,24 @@ function renderBoard(orders) {
         `;
       } else {
         actionBtn = `
-          <div style="text-align:center; font-size:0.85rem; color:#10b981; font-weight:800; margin-top:0.6rem; padding:0.4rem; background:#ecfdf5; border-radius:8px; border:1px solid #a7f3d0">
-            <i class="fa-solid fa-circle-check"></i> Đã nấu xong • Sẵn sàng phục vụ
+          <div style="display:grid; gap:0.45rem; margin-top:0.75rem">
+            <div style="text-align:center; font-size:0.82rem; color:#059669; font-weight:800; padding:0.35rem; background:#ecfdf5; border-radius:8px; border:1px solid #a7f3d0">
+              <i class="fa-solid fa-circle-check"></i> Đã nấu xong • Chờ phục vụ bưng ra bàn
+            </div>
+            <button type="button" class="btn btn-primary btn-small" data-action="update-round-status" data-order-id="${order.id}" data-round="${roundNumber}" data-target="SERVED" style="width:100%; background:linear-gradient(135deg, #0284c7, #2563eb); font-weight:800">
+              <i class="fa-solid fa-bell-concierge"></i> Xác nhận đã phục vụ (Ẩn khỏi Bếp)
+            </button>
           </div>
         `;
       }
 
       return `
-        <div class="kanban-card" draggable="true" data-order-id="${order.id}">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.5rem">
-            <strong style="font-size:1.05rem; color:#004ac6">Đơn #${order.id}</strong>
+        <div class="kanban-card" draggable="true" data-order-id="${order.id}" data-round-number="${roundNumber}">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:0.4rem; margin-bottom:0.5rem">
+            <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap">
+              <strong style="font-size:1.02rem; color:#004ac6">Đơn #${order.id}</strong>
+              <span class="badge-inline" style="background:#ede9fe; color:#6d28d9; font-weight:800; font-size:0.74rem">Lượt ${roundNumber}</span>
+            </div>
             <span class="badge-inline" style="background:#f1f5f9; color:#0f172a; font-weight:800"><i class="fa-solid fa-utensils"></i> Bàn #${tableNumber}</span>
           </div>
 
@@ -223,38 +264,68 @@ function renderBoard(orders) {
   });
 }
 
+async function updateRoundStatus(orderId, roundNumber, newStatus) {
+  try {
+    const res = await api(`/api/orders/${orderId}/rounds/${roundNumber}/status`, {
+      method: 'PUT',
+      body: JSON.stringify({ status: newStatus })
+    });
+    const labels = {
+      WAITING: 'Chờ chế biến',
+      COOKING: 'Đang làm',
+      DONE: 'Hoàn thành',
+      SERVED: 'Đã phục vụ (đã ẩn khỏi bảng Bếp)'
+    };
+    showKitchenToast('success', res?.message || `Đơn #${orderId} (Lượt ${roundNumber}) → ${labels[newStatus] || newStatus}`);
+    await bootstrap();
+  } catch (error) {
+    showKitchenToast('error', error.message || 'Không thể cập nhật trạng thái lượt món');
+  }
+}
+
 async function updateOrderStatus(orderId, newStatus) {
   try {
     await api(`/api/orders/${orderId}/status`, {
       method: 'PUT',
       body: JSON.stringify({ status: newStatus })
     });
+    showKitchenToast('success', `Đã cập nhật Đơn #${orderId} → ${newStatus}`);
     await bootstrap();
   } catch (error) {
-    alert(error.message || 'Không thể cập nhật trạng thái bếp');
+    showKitchenToast('error', error.message || 'Không thể cập nhật trạng thái bếp');
   }
 }
 
 function bindActions() {
-  // Drag and drop handlers
+  // Drag and drop handlers theo từng lượt gọi (orderId + roundNumber)
   document.addEventListener('dragstart', event => {
     const card = event.target.closest('.kanban-card');
     if (!card) return;
-    event.dataTransfer.setData('text/plain', card.dataset.orderId);
+    event.dataTransfer.setData('text/plain', JSON.stringify({
+      orderId: card.dataset.orderId,
+      roundNumber: card.dataset.roundNumber || '1'
+    }));
   });
 
   document.querySelectorAll('.kanban-list').forEach(list => {
     list.addEventListener('dragover', event => event.preventDefault());
     list.addEventListener('drop', async event => {
       event.preventDefault();
-      const orderId = event.dataTransfer.getData('text/plain');
+      const raw = event.dataTransfer.getData('text/plain');
+      if (!raw) return;
+      let payload = null;
+      try {
+        payload = JSON.parse(raw);
+      } catch (_) {
+        payload = { orderId: raw, roundNumber: 1 };
+      }
       const statusMap = {
-        'board-todo': 'PENDING',
-        'board-doing': 'PREPARING',
-        'board-done': 'READY'
+        'board-todo': 'WAITING',
+        'board-doing': 'COOKING',
+        'board-done': 'DONE'
       };
-      const newStatus = statusMap[list.id] || 'PENDING';
-      await updateOrderStatus(orderId, newStatus);
+      const newStatus = statusMap[list.id] || 'WAITING';
+      await updateRoundStatus(payload.orderId, payload.roundNumber || 1, newStatus);
     });
   });
 
@@ -265,18 +336,24 @@ function bindActions() {
       const orderId = cancelItemBtn.dataset.orderId;
       const itemId = cancelItemBtn.dataset.itemId;
       const productName = cancelItemBtn.dataset.productName;
-      const reason = prompt(`Báo hết đột xuất & hủy món "${productName}" khỏi Đơn #${orderId}?\nNhập lý do báo hủy (và tự động khóa món trên menu):`, 'Hết nguyên liệu đột xuất tại Bếp');
+      const reason = await window.uiPrompt({
+        title: `Báo hết đột xuất & hủy "${productName}"`,
+        message: `Hủy món "${productName}" khỏi Đơn #${orderId} và tự động gắn nhãn "Tạm hết món" trên thực đơn khách?`,
+        placeholder: 'Nhập lý do báo hủy...',
+        defaultValue: 'Hết nguyên liệu đột xuất tại Bếp',
+        confirmText: 'Xác nhận hủy món'
+      });
       if (reason === null) return;
       try {
         const res = await api(`/api/orders/${orderId}/items/${itemId}/cancel`, {
           method: 'PUT',
           body: JSON.stringify({ reason, markSoldOut: true })
         });
-        alert(res.message || 'Đã báo hủy món thành công');
+        showKitchenToast('success', res.message || 'Đã báo hủy món thành công');
         await bootstrap();
         loadSoldoutPanel();
       } catch (e) {
-        alert(e.message || 'Không thể hủy món');
+        showKitchenToast('error', e.message || 'Không thể hủy món');
       }
       return;
     }
@@ -284,8 +361,23 @@ function bindActions() {
     const cancelOrderBtn = event.target.closest('[data-action="kitchen-cancel-order"]');
     if (cancelOrderBtn) {
       const orderId = cancelOrderBtn.dataset.id;
-      if (!confirm(`Bạn chắc chắn muốn báo HỦY toàn bộ Đơn #${orderId} do hết món đột xuất?`)) return;
+      const ok = await window.uiConfirm({
+        title: `Hủy toàn bộ Đơn #${orderId}?`,
+        message: `Bạn chắc chắn muốn báo HỦY toàn bộ Đơn #${orderId} do hết món đột xuất?`,
+        confirmText: 'Xác nhận hủy đơn',
+        danger: true
+      });
+      if (!ok) return;
       await updateOrderStatus(orderId, 'CANCELLED');
+      return;
+    }
+
+    const roundBtn = event.target.closest('[data-action="update-round-status"]');
+    if (roundBtn) {
+      const orderId = roundBtn.dataset.orderId;
+      const roundNumber = roundBtn.dataset.round || '1';
+      const targetStatus = roundBtn.dataset.target;
+      await updateRoundStatus(orderId, roundNumber, targetStatus);
       return;
     }
 
@@ -299,7 +391,13 @@ function bindActions() {
 
     const logoutBtn = event.target.closest('[data-action="logout"]');
     if (logoutBtn) {
-      if (confirm('Bạn chắc chắn muốn đăng xuất khỏi bộ phận Bếp?')) {
+      const ok = await window.uiConfirm({
+        title: 'Đăng xuất bộ phận Bếp',
+        message: 'Bạn chắc chắn muốn đăng xuất khỏi màn hình Kitchen KDS?',
+        confirmText: 'Đăng xuất',
+        danger: true
+      });
+      if (ok) {
         localStorage.removeItem(TOKEN_KEY);
         localStorage.removeItem('appdatmon_admin_user');
         window.location.assign('./index.html');
@@ -417,20 +515,33 @@ document.addEventListener('click', async event => {
   if (!btn) return;
   const turnOn = btn.dataset.soldoutTo === 'on';
   const body = { isAvailable: turnOn };
+  const product = soldoutProducts.find(p => String(p.id) === btn.dataset.soldoutId);
   if (turnOn) {
-    const product = soldoutProducts.find(p => String(p.id) === btn.dataset.soldoutId);
     if (product && Number(product.stock) === 0) {
-      const input = prompt(`Món "${product.name}" đang hết kho. Nhập số suất có thể bán:`, '10');
+      const input = await window.uiPrompt({
+        title: `Mở bán lại "${product.name}"`,
+        message: `Món "${product.name}" đang hết kho. Nhập số suất có thể bán:`,
+        placeholder: 'Ví dụ: 10',
+        defaultValue: '10',
+        confirmText: 'Mở bán'
+      });
       if (input === null) return;
-      body.stock = parseInt(input);
+      body.stock = Math.max(1, parseInt(input, 10) || 10);
     }
-  } else if (!confirm('Báo hết món này? Món sẽ biến mất khỏi menu của khách ngay lập tức.')) {
-    return;
+  } else {
+    const ok = await window.uiConfirm({
+      title: `Báo hết món "${product?.name || ''}"?`,
+      message: 'Món sẽ được làm mờ, gắn nhãn "Tạm hết món" và khóa nút đặt trên thực đơn của khách.',
+      confirmText: 'Xác nhận báo hết',
+      danger: true
+    });
+    if (!ok) return;
   }
   try {
     await api(`/api/products/${btn.dataset.soldoutId}/availability`, { method: 'PUT', body: JSON.stringify(body) });
+    showKitchenToast('success', turnOn ? `Đã mở bán lại "${product?.name || 'món'}"` : `Đã gắn nhãn "Tạm hết món" cho "${product?.name || 'món'}"`);
   } catch (e) {
-    alert(e.message);
+    showKitchenToast('error', e.message || 'Không thể cập nhật trạng thái món');
   }
   loadSoldoutPanel();
 });

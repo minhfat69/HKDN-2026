@@ -121,9 +121,10 @@ if (reviewForm) {
             return;
         }
 
-        let phone = user?.phone || null;
+        let phone = user?.phone || user?.fullName || null;
         if (!user) {
-            phone = prompt("Nhập tên hoặc SĐT của bạn (để trống nếu muốn ẩn danh):", "Khách hàng") || "Khách vãng lai";
+            const guestNameInput = document.getElementById("reviewGuestName")?.value?.trim();
+            phone = guestNameInput || "Khách vãng lai";
         }
 
         const body = {

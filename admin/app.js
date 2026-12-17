@@ -63,7 +63,7 @@ const VIEW_META = {
   },
   stats: {
     title: 'Báo cáo Doanh thu, Lợi nhuận P&L & Dự báo',
-    description: 'Phân tích doanh thu, giá vốn nguyên liệu (COGS), chi phí hao hụt (Waste), lợi nhuận ròng P&L và dự báo món bán chạy.'
+    description: 'Phân tích doanh thu, giá vốn nguyên liệu (COGS), chi phí hao hụt (Waste), lợi nhuận gộp P&L và dự báo món bán chạy.'
   }
 };
 
@@ -99,8 +99,8 @@ const ENTITY_CONFIGS = {
       { name: 'username', label: 'Tên đăng nhập', type: 'text', required: true },
       { name: 'password', label: 'Mật khẩu', type: 'password', requiredOnCreate: true, helper: 'Bỏ trống khi chỉnh sửa người dùng hiện tại.' },
       { name: 'avatar', label: 'Avatar', type: 'image' },
-      { name: 'points', label: 'Điểm tích lũy', type: 'number', min: 0 },
-      { name: 'tier', label: 'Hạng thành viên', type: 'select', options: ['MEMBER', 'SILVER', 'GOLD', 'VIP'] },
+      { name: 'points', label: 'Điểm tích lũy (chỉ áp dụng CUSTOMER)', type: 'number', min: 0, max: 100000000, helper: 'Chỉ cộng dồn xét hạng cho Khách hàng (tối đa 100.000.000 điểm).' },
+      { name: 'tier', label: 'Hạng thành viên (CUSTOMER)', type: 'select', options: ['MEMBER', 'SILVER', 'GOLD', 'VIP'] },
       { name: 'role', label: 'Vai trò', type: 'select', options: ['CUSTOMER', 'HOST', 'STAFF', 'KITCHEN', 'ADMIN'] },
       { name: 'pinCode', label: 'Mã PIN Quản lý (Duyệt hủy món UC23.3)', type: 'text', placeholder: 'VD: 123456' },
       { name: 'status', label: 'Trạng thái', type: 'select', options: ['ACTIVE', 'BLOCKED'] }
@@ -110,9 +110,9 @@ const ENTITY_CONFIGS = {
       { label: 'Tài khoản', render: row => row.username || '-' },
       { label: 'Liên hệ', render: row => [row.phone, row.email].filter(Boolean).join(' • ') || '-' },
       { label: 'Vai trò', render: row => statusChip(row.role, row.role) },
-      { label: 'Hạng thẻ', render: row => statusChip(row.tier || 'MEMBER', row.tier || 'MEMBER') },
+      { label: 'Hạng thẻ', render: row => String(row.role || '').toUpperCase() === 'CUSTOMER' ? statusChip(row.tier || 'MEMBER', row.tier || 'MEMBER') : '<span class="muted">—</span>' },
       { label: 'Trạng thái', render: row => statusChip(row.status, row.status) },
-      { label: 'Điểm', render: row => formatNumber(row.points ?? 0) }
+      { label: 'Điểm', render: row => String(row.role || '').toUpperCase() === 'CUSTOMER' ? formatNumber(row.points ?? 0) : '<span class="muted">—</span>' }
     ],
     payload: row => ({
       fullName: row.fullName || '',
@@ -369,13 +369,17 @@ function categoryLabel(categoryId) {
 }
 
 function toast(type, title, text) {
-  state.toast.push({ id: crypto.randomUUID(), type, title, text });
-  render();
-  window.clearTimeout(state.toastTimer);
-  state.toastTimer = window.setTimeout(() => {
-    state.toast.shift();
-    render();
-  }, 3200);
+  if (typeof window.uiToast === 'function') {
+    window.uiToast(type, title, text, 3500);
+    return;
+  }
+  const id = crypto.randomUUID();
+  state.toast.push({ id, type, title, text });
+  renderToasts();
+  window.setTimeout(() => {
+    state.toast = state.toast.filter(t => t.id !== id);
+    renderToasts();
+  }, 3500);
 }
 
 async function uploadImage(file) {
@@ -629,6 +633,8 @@ function render() {
   }
 
   const activeEl = document.activeElement;
+  const savedSidebarNavScroll = app.querySelector('.admin-sidebar-nav')?.scrollTop || 0;
+  const savedSidebarShellScroll = app.querySelector('.admin-sidebar-shell')?.scrollTop || 0;
   let savedFocus = null;
   if (activeEl && activeEl.tagName === 'INPUT' && (activeEl.dataset?.action === 'search-input' || activeEl.id)) {
     savedFocus = {
@@ -769,6 +775,12 @@ function render() {
   `;
 
   bindGlobalEvents();
+
+  // Khôi phục vị trí thanh cuộn Sidebar (tránh nhảy lên đầu trang khi chuyển mục)
+  const newSidebarNav = app.querySelector('.admin-sidebar-nav');
+  if (newSidebarNav && savedSidebarNavScroll > 0) newSidebarNav.scrollTop = savedSidebarNavScroll;
+  const newSidebarShell = app.querySelector('.admin-sidebar-shell');
+  if (newSidebarShell && savedSidebarShellScroll > 0) newSidebarShell.scrollTop = savedSidebarShellScroll;
 
   if (savedFocus) {
     let restoreEl = null;
@@ -1213,8 +1225,8 @@ function renderOverview() {
         <div class="dashboard-qr-copy">AppDatMon QR Ordering</div>
         <div class="dashboard-qr-helper">Quét để gọi món và thanh toán ngay tại bàn</div>
         <div class="dashboard-qr-actions">
-          <button class="btn btn-primary" onclick="alert('Đang tải mã QR tổng quan...')">Tải xuống</button>
-          <button class="btn btn-secondary" onclick="alert('Đã sao chép đường dẫn QR!')">Chia sẻ</button>
+          <button type="button" class="btn btn-primary" data-action="switch-view" data-view="tables">Xem QR từng bàn</button>
+          <button type="button" class="btn btn-secondary" data-action="copy-table-url" data-url="${escapeHtml(window.location.origin + '/customer/order.html')}">Sao chép link</button>
         </div>
         <div class="dashboard-qr-status">
           <span>Trạng thái QR Menu</span>
@@ -1292,7 +1304,7 @@ function renderStats() {
     <section class="entity-page-header">
       <div>
         <h3 class="entity-page-title">Báo cáo Doanh thu, Lợi nhuận P&L & Dự báo</h3>
-        <p class="entity-page-copy">Phân tích doanh thu, giá vốn nguyên liệu (COGS), chi phí hao hụt (Waste), lợi nhuận ròng P&L và dự báo món ăn bán chạy nhắc kho chuẩn bị.</p>
+        <p class="entity-page-copy">Phân tích doanh thu, giá vốn nguyên liệu (COGS), chi phí hao hụt (Waste), lợi nhuận gộp P&L và dự báo món ăn bán chạy nhắc kho chuẩn bị.</p>
       </div>
       <div class="entity-page-actions">
         <button class="btn btn-secondary" data-action="stats-reset"><i class="fa-solid fa-rotate-right" style="margin-right:0.4rem"></i>Đặt lại bộ lọc</button>
@@ -1593,12 +1605,12 @@ function renderInventoryView() {
       </div>
     </div>
 
-    <!-- BẢNG 1: QUẢN LÝ & XEM SỐ LƯỢNG TỒN KHO TỪNG MÓN ĂN TRÊN THỰC ĐƠN -->
+    <!-- BẢNG 1: TỔNG HỢP SUẤT PHỤC VỤ TỐI ĐA & GIÁ VỐN (COGS) TỰ ĐỘNG TỪ KHO NGUYÊN LIỆU + RECIPE -->
     <article class="dashboard-panel" style="margin-bottom:1.25rem">
       <div class="dashboard-panel-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.8rem">
         <div>
-          <h3 class="dashboard-panel-title"><i class="fa-solid fa-boxes-stacked" style="color:#2563eb; margin-right:0.4rem"></i>Bảng Số Lượng Tồn Kho Món Ăn Thực Đơn (${products.length} món)</h3>
-          <p class="dashboard-panel-copy">Nhập số lượng tồn mới vào ô hoặc bấm "+20 suất" / "+50 suất" để nạp tồn kho tức thì cho từng món ăn.</p>
+          <h3 class="dashboard-panel-title"><i class="fa-solid fa-boxes-stacked" style="color:#2563eb; margin-right:0.4rem"></i>Khả năng Phục vụ & Giá vốn (COGS) Tự Động Từ Kho Nguyên Liệu (${products.length} món)</h3>
+          <p class="dashboard-panel-copy">Số suất tối đa và Giá vốn (COGS) mỗi món được hệ thống tự động tính từ <strong>Tồn kho Nguyên liệu (FEFO)</strong> và <strong>Công thức định lượng (Recipe)</strong> bên dưới (không nhập tay tồn món).</p>
         </div>
       </div>
 
@@ -1611,14 +1623,26 @@ function renderInventoryView() {
               <th>Danh mục</th>
               <th>Giá bán</th>
               <th>Giá vốn (COGS)</th>
-              <th>Số lượng tồn kho hiện tại</th>
-              <th>Trạng thái bán</th>
-              <th style="text-align:right">Cập nhật số lượng tồn kho</th>
+              <th>Công thức liên kết</th>
+              <th>Số suất tối đa (từ kho NL)</th>
+              <th>Trạng thái</th>
             </tr>
           </thead>
           <tbody>
             ${products.map(p => {
-              const stockNum = Number(p.stock ?? 0);
+              const prodRecipes = recipes.filter(r => Number(r.product_id) === Number(p.id));
+              let autoCogs = 0;
+              let maxServings = prodRecipes.length > 0 ? Infinity : Number(p.stock ?? 0);
+              prodRecipes.forEach(r => {
+                const ing = inventory.find(i => Number(i.id) === Number(r.ingredient_id));
+                const reqAmt = Number(r.amountRequired || 0);
+                if (ing && reqAmt > 0) {
+                  autoCogs += reqAmt * Number(ing.costPerUnit || 0);
+                  maxServings = Math.min(maxServings, Math.floor(Number(ing.totalQuantity || 0) / reqAmt));
+                }
+              });
+              const displayCogs = autoCogs > 0 ? Math.round(autoCogs) : Number(p.costPrice || Math.round(Number(p.price || 0) * 0.38));
+              const stockNum = Number.isFinite(maxServings) ? Math.max(0, maxServings) : Number(p.stock ?? 0);
               const isLow = stockNum <= 5;
               return `
                 <tr>
@@ -1629,20 +1653,18 @@ function renderInventoryView() {
                   </td>
                   <td>${escapeHtml(categoryLabel(p.category_id))}</td>
                   <td><strong style="color:#004ac6">${formatCurrency(p.price)}</strong></td>
-                  <td><span class="muted">${formatCurrency(p.costPrice || Math.round(Number(p.price || 0) * 0.38))}</span></td>
+                  <td><strong style="color:#d97706">${formatCurrency(displayCogs)}</strong></td>
+                  <td style="font-size:0.8rem; color:#475569">
+                    ${prodRecipes.length
+                      ? prodRecipes.map(r => `${escapeHtml(r.ingredient?.name || ('NL #' + r.ingredient_id))} (${formatNumber(r.amountRequired)} ${escapeHtml(r.ingredient?.unit || 'g')})`).join(', ')
+                      : '<span class="muted">Chưa gán Recipe (dùng mặc định)</span>'}
+                  </td>
                   <td>
-                    <span class="badge-inline" style="background:${stockNum <= 0 ? '#fee2e2' : isLow ? '#ffedd5' : '#dcfce7'}; color:${stockNum <= 0 ? '#dc2626' : isLow ? '#c2410c' : '#15803d'}; font-weight:800; font-size:0.9rem">
-                      <i class="fa-solid fa-box"></i> ${formatNumber(stockNum)} suất
+                    <span class="badge-inline" style="background:${stockNum <= 0 ? '#fee2e2' : isLow ? '#ffedd5' : '#dcfce7'}; color:${stockNum <= 0 ? '#dc2626' : isLow ? '#c2410c' : '#15803d'}; font-weight:800; font-size:0.88rem">
+                      <i class="fa-solid fa-calculator"></i> ${formatNumber(stockNum)} suất
                     </span>
                   </td>
-                  <td>${statusChip(p.isAvailable !== false && stockNum > 0 ? 'AVAILABLE' : 'BLOCKED', p.isAvailable !== false && stockNum > 0 ? 'Đang phục vụ' : 'Hết / Ngưng')}</td>
-                  <td style="text-align:right">
-                    <div style="display:inline-flex; gap:0.35rem; align-items:center; justify-content:flex-end">
-                      <input type="number" min="0" value="${stockNum}" data-stock-input="${p.id}" style="width:82px; padding:0.35rem 0.5rem; border-radius:8px; border:1px solid #cbd5e1; font-weight:800; text-align:center" />
-                      <button type="button" class="btn btn-primary btn-small" data-action="save-product-stock" data-id="${p.id}" title="Lưu số lượng tồn kho đã nhập">Lưu</button>
-                      <button type="button" class="btn btn-secondary btn-small" data-action="quick-add-stock" data-id="${p.id}" data-delta="20" style="color:#15803d; font-weight:800" title="Cộng thêm 20 suất">+20</button>
-                    </div>
-                  </td>
+                  <td>${statusChip(p.isAvailable !== false && stockNum > 0 ? 'AVAILABLE' : 'BLOCKED', p.isAvailable !== false && stockNum > 0 ? 'Đang phục vụ' : 'Tạm hết món')}</td>
                 </tr>
               `;
             }).join('')}
@@ -1833,7 +1855,17 @@ function renderVouchersView() {
             <input type="number" name="minOrderValue" min="0" value="100000" required />
           </div>
           <div class="field" style="margin:0">
-            <label>Giới hạn số lượt sử dụng</label>
+            <label>Hạng thành viên tối thiểu được mở khóa</label>
+            <select name="minTier">
+              <option value="ALL">Tất cả khách hàng (ALL)</option>
+              <option value="MEMBER">Thành viên (MEMBER trở lên)</option>
+              <option value="SILVER">Hạng Bạc (SILVER trở lên)</option>
+              <option value="GOLD">Hạng Vàng (GOLD trở lên)</option>
+              <option value="VIP">Độc quyền Hạng VIP (VIP)</option>
+            </select>
+          </div>
+          <div class="field" style="margin:0">
+            <label>Giới hạn tổng số lượt (mỗi tài khoản/SĐT tối đa 1 lần)</label>
             <input type="number" name="usageLimit" min="1" value="100" required />
           </div>
           <button type="submit" class="btn btn-primary"><i class="fa-solid fa-plus"></i> Tạo Mã Giảm Giá</button>
@@ -1852,6 +1884,7 @@ function renderVouchersView() {
               <tr>
                 <th>Mã Voucher</th>
                 <th>Mức giảm</th>
+                <th>Hạng tối thiểu</th>
                 <th>Đơn tối thiểu</th>
                 <th>Đã dùng</th>
                 <th>Trạng thái</th>
@@ -1862,11 +1895,12 @@ function renderVouchersView() {
                 <tr>
                   <td><strong style="font-family:monospace; color:#004ac6; font-size:0.95rem">${escapeHtml(v.code)}</strong></td>
                   <td><strong style="color:#15803d">${v.discountType === 'PERCENT' ? `${v.discountValue}%` : formatCurrency(v.discountValue)}</strong></td>
+                  <td><span class="badge-inline" style="background:#fef3c7; color:#b45309; font-weight:800">${escapeHtml(v.minTier || v.requiredTier || 'ALL')}</span></td>
                   <td>${formatCurrency(v.minOrderValue || 0)}</td>
                   <td>${formatNumber(v.usedCount || 0)} / ${formatNumber(v.usageLimit || 100)}</td>
                   <td>${statusChip(v.isActive !== false ? 'SUCCESS' : 'BLOCKED', v.isActive !== false ? 'Đang bật' : 'Ngưng')}</td>
                 </tr>
-              `).join('') : `<tr><td colspan="5" style="text-align:center; padding:1.2rem; color:#64748b">Chưa có mã giảm giá nào.</td></tr>`}
+              `).join('') : `<tr><td colspan="6" style="text-align:center; padding:1.2rem; color:#64748b">Chưa có mã giảm giá nào.</td></tr>`}
             </tbody>
           </table>
         </div>
@@ -2087,14 +2121,33 @@ function renderKitchenView() {
     return str.includes(q);
   });
 
-  const todoOrders = filteredOrders.filter(o => ['PENDING', 'CONFIRMED'].includes(String(o.status).toUpperCase()));
-  const doingOrders = filteredOrders.filter(o => String(o.status).toUpperCase() === 'PREPARING');
-  const doneOrders = filteredOrders.filter(o => String(o.status).toUpperCase() === 'READY');
+  // Gom nhóm theo từng lượt gọi (order_id + roundNumber) — Admin chỉ xem giám sát (View-only)
+  const roundCards = [];
+  for (const order of filteredOrders) {
+    if (['COMPLETED', 'CANCELLED'].includes(String(order.status).toUpperCase())) continue;
+    const byRound = new Map();
+    for (const item of order.OrderItems || []) {
+      const ist = String(item.status || 'WAITING').toUpperCase();
+      if (['PENDING_APPROVAL', 'SERVED', 'CANCELLED'].includes(ist)) continue;
+      const rn = Number(item.roundNumber || 1);
+      if (!byRound.has(rn)) byRound.set(rn, []);
+      byRound.get(rn).push(item);
+    }
+    for (const [roundNum, rItems] of byRound.entries()) {
+      const sts = rItems.map(i => String(i.status || 'WAITING').toUpperCase());
+      const colKey = sts.includes('COOKING') ? 'doing' : sts.includes('WAITING') ? 'todo' : 'done';
+      roundCards.push({ order, roundNum, items: rItems, colKey });
+    }
+  }
 
-  const renderKitchenCard = (order, colKey) => {
+  const todoOrders = roundCards.filter(c => c.colKey === 'todo');
+  const doingOrders = roundCards.filter(c => c.colKey === 'doing');
+  const doneOrders = roundCards.filter(c => c.colKey === 'done');
+
+  const renderKitchenCard = (card) => {
+    const { order, roundNum, items: orderItems, colKey } = card;
     const tInfo = getOrderTableInfo(order, tables);
     const customerName = order.User?.fullName || (order.user_id ? `Thành viên #${order.user_id}` : 'Khách vãng lai');
-    const orderItems = order.OrderItems || [];
 
     const itemsHtml = orderItems.map(item => {
       const prodName = item.Product?.name || `Món #${item.product_id}`;
@@ -2106,11 +2159,6 @@ function renderKitchenView() {
           </div>
           <div style="display:flex; align-items:center; gap:0.35rem; flex-shrink:0">
             <span class="badge-inline" style="background:#dbe1ff; color:#004ac6; font-weight:800; font-size:0.84rem">x${item.quantity}</span>
-            ${colKey !== 'done' ? `
-              <button type="button" class="btn btn-danger btn-small" data-action="kitchen-cancel-item" data-order-id="${order.id}" data-item-id="${item.id}" data-product-name="${escapeHtml(prodName)}" style="padding:0.2rem 0.48rem; font-size:0.72rem; font-weight:800; background:#fee2e2; color:#dc2626; border:1px solid #fecaca" title="Hết món đột xuất -> Báo hủy món này khỏi đơn khách & tự động khóa món trên Menu">
-                <i class="fa-solid fa-ban"></i> Hủy món
-              </button>
-            ` : ''}
           </div>
         </div>
       `;
@@ -2119,7 +2167,7 @@ function renderKitchenView() {
     return `
       <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:16px; padding:1rem; box-shadow:0 4px 12px rgba(15,23,42,0.04); display:grid; gap:0.55rem">
         <div style="display:flex; justify-content:space-between; align-items:center">
-          <strong style="font-size:1.02rem; color:#004ac6"><i class="fa-solid fa-receipt"></i> Đơn #${order.id}</strong>
+          <strong style="font-size:1.02rem; color:#004ac6"><i class="fa-solid fa-receipt"></i> Đơn #${order.id} · Lượt ${roundNum}</strong>
           ${tInfo.displayBadge}
         </div>
         <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.8rem; color:#64748b">
@@ -2134,29 +2182,9 @@ function renderKitchenView() {
             <i class="fa-solid fa-note-sticky"></i> <strong>Ghi chú:</strong> ${escapeHtml(order.note)}
           </div>
         ` : ''}
-        ${colKey === 'todo' ? `
-          <div style="display:grid; grid-template-columns:1fr auto; gap:0.4rem; margin-top:0.25rem">
-            <button type="button" class="btn btn-primary btn-small" data-action="kitchen-update-status" data-id="${order.id}" data-status="PREPARING" style="background:linear-gradient(135deg,#e11d48,#f43f5e); font-weight:800">
-              <i class="fa-solid fa-fire"></i> Bắt đầu làm món
-            </button>
-            <button type="button" class="btn btn-danger btn-small" data-action="cancel-order" data-id="${order.id}" style="font-weight:800" title="Hủy toàn bộ đơn do hết món">
-              <i class="fa-solid fa-ban"></i> Hủy đơn
-            </button>
-          </div>
-        ` : colKey === 'doing' ? `
-          <div style="display:grid; grid-template-columns:1fr auto; gap:0.4rem; margin-top:0.25rem">
-            <button type="button" class="btn btn-primary btn-small" data-action="kitchen-update-status" data-id="${order.id}" data-status="READY" style="background:linear-gradient(135deg,#10b981,#059669); font-weight:800">
-              <i class="fa-solid fa-circle-check"></i> Báo Hoàn thành (READY)
-            </button>
-            <button type="button" class="btn btn-danger btn-small" data-action="cancel-order" data-id="${order.id}" style="font-weight:800" title="Hủy toàn bộ đơn do hết món">
-              <i class="fa-solid fa-ban"></i> Hủy đơn
-            </button>
-          </div>
-        ` : `
-          <div style="text-align:center; font-size:0.84rem; color:#15803d; font-weight:800; padding:0.45rem; background:#dcfce7; border-radius:10px">
-            <i class="fa-solid fa-circle-check"></i> Đã nấu xong • Chờ phục vụ / Thu tiền
-          </div>
-        `}
+        <div style="text-align:center; font-size:0.82rem; color:${colKey === 'done' ? '#15803d' : colKey === 'doing' ? '#be123c' : '#b45309'}; font-weight:700; padding:0.45rem; background:${colKey === 'done' ? '#dcfce7' : colKey === 'doing' ? '#ffe4e6' : '#fef3c7'}; border-radius:10px">
+          <i class="fa-regular fa-eye"></i> ${colKey === 'done' ? 'Hoàn thành • Chờ bưng ra bàn' : colKey === 'doing' ? 'Bếp đang chế biến' : 'Đang chờ bếp nhận nấu'}
+        </div>
       </div>
     `;
   };
@@ -2164,20 +2192,19 @@ function renderKitchenView() {
   return `
     <section class="entity-page-header">
       <div>
-        <h3 class="entity-page-title"><i class="fa-solid fa-fire-burner" style="color:#e11d48; margin-right:0.4rem"></i>Màn hình Điều phối Bếp (Kitchen KDS) & Báo Hủy Món Đột Xuất</h3>
-        <p class="entity-page-copy">Tích hợp trực tiếp màn hình Bếp vào Dashboard Admin: chuyển trạng thái chế biến, báo hết món khẩn cấp hoặc bấm <strong>"🚫 Hủy món"</strong> ngay trên từng món trong đơn nếu hết nguyên liệu đột xuất.</p>
+        <h3 class="entity-page-title"><i class="fa-solid fa-fire-burner" style="color:#e11d48; margin-right:0.4rem"></i>Giám sát Bếp (Kitchen KDS — Chỉ xem)</h3>
+        <p class="entity-page-copy">Tài khoản Quản trị (ADMIN) ở chế độ <strong>chỉ xem giám sát tiến độ bếp</strong>. Mọi thao tác chế biến, báo hết món và xác nhận đã phục vụ do bộ phận Bếp (KITCHEN) thực hiện.</p>
       </div>
       <div class="entity-page-actions">
-        <a href="kitchen.html" target="_blank" class="btn btn-secondary"><i class="fa-solid fa-up-right-from-square"></i> Mở màn hình KDS Bếp riêng</a>
+        <span class="badge-inline" style="background:#e2e8f0; color:#334155; font-weight:800; padding:0.45rem 0.85rem"><i class="fa-regular fa-eye"></i> Chế độ Chỉ xem (View-only)</span>
       </div>
     </section>
 
-    <!-- BẢNG BÁO HẾT MÓN KHẨN CẤP -->
     <article class="dashboard-panel" style="margin-bottom:1.25rem">
       <div class="dashboard-panel-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.8rem">
         <div>
-          <h3 class="dashboard-panel-title"><i class="fa-solid fa-triangle-exclamation" style="color:#dc2626; margin-right:0.35rem"></i>Báo Hết Món Khẩn Cấp Trên Menu (${products.filter(p => p.isAvailable === false || Number(p.stock) <= 0).length} món đang ngưng)</h3>
-          <p class="dashboard-panel-copy">Bấm "Báo hết" để khóa món ngay lập tức trên Menu QR của khách. Bấm "Mở bán (+20)" khi bếp đã có nguyên liệu trở lại.</p>
+          <h3 class="dashboard-panel-title"><i class="fa-solid fa-triangle-exclamation" style="color:#dc2626; margin-right:0.35rem"></i>Tình trạng Sẵn sàng Món trên Thực đơn (${products.filter(p => p.isAvailable === false || Number(p.stock) <= 0).length} món đang tạm hết)</h3>
+          <p class="dashboard-panel-copy">Theo dõi danh sách món đang tạm hết do Bếp báo hoặc hết nguyên liệu trong kho (chế độ chỉ xem).</p>
         </div>
       </div>
       <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:0.65rem; max-height:220px; overflow-y:auto; padding-right:0.25rem">
@@ -2188,52 +2215,44 @@ function renderKitchenView() {
               <div style="min-width:0">
                 <div style="font-weight:700; font-size:0.88rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis">${escapeHtml(p.name)}</div>
                 <div style="font-size:0.76rem; color:${isOff ? '#dc2626' : '#16a34a'}; font-weight:700">
-                  ${isOff ? 'ĐÃ HẾT / TẠM NGƯNG' : 'Đang bán'} • Kho: ${formatNumber(p.stock ?? 0)}
+                  ${isOff ? 'TẠM HẾT MÓN' : 'Đang phục vụ'} • Tồn suất: ${formatNumber(p.stock ?? 0)}
                 </div>
               </div>
-              ${isOff ? `
-                <button type="button" class="btn btn-primary btn-small" data-action="quick-add-stock" data-id="${p.id}" data-delta="20" style="font-weight:800; white-space:nowrap; padding:0.3rem 0.55rem; font-size:0.76rem">Mở bán (+20)</button>
-              ` : `
-                <button type="button" class="btn btn-secondary btn-small" data-action="toggle-product-available" data-id="${p.id}" style="font-weight:800; color:#dc2626; white-space:nowrap; padding:0.3rem 0.55rem; font-size:0.76rem">Báo hết</button>
-              `}
+              <span class="badge-inline" style="background:${isOff ? '#fee2e2' : '#dcfce7'}; color:${isOff ? '#dc2626' : '#15803d'}; font-weight:800; font-size:0.74rem">${isOff ? 'Hết' : 'Còn'}</span>
             </div>
           `;
         }).join('')}
       </div>
     </article>
 
-    <!-- 3 CỘT KANBAN CHẾ BIẾN BẾP -->
     <div style="display:grid; grid-template-columns:repeat(3, minmax(290px, 1fr)); gap:1.1rem; align-items:start; overflow-x:auto; padding-bottom:0.5rem">
-      <!-- Cột 1: Chờ chế biến -->
       <article class="dashboard-panel" style="background:#f8fafc; border:1px solid #e2e8f0">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.85rem; padding-bottom:0.6rem; border-bottom:2px solid #f59e0b">
-          <h3 style="margin:0; font-size:1rem; font-weight:800; color:#b45309"><i class="fa-solid fa-clock"></i> 1. Chờ chế biến (PENDING/CONFIRMED)</h3>
-          <span class="badge-inline" style="background:#fef3c7; color:#b45309; font-weight:800">${todoOrders.length} đơn</span>
+          <h3 style="margin:0; font-size:1rem; font-weight:800; color:#b45309"><i class="fa-solid fa-clock"></i> 1. Chờ chế biến (WAITING)</h3>
+          <span class="badge-inline" style="background:#fef3c7; color:#b45309; font-weight:800">${todoOrders.length} lượt</span>
         </div>
         <div style="display:grid; gap:0.8rem">
-          ${todoOrders.length ? todoOrders.map(o => renderKitchenCard(o, 'todo')).join('') : `<div style="text-align:center; padding:1.5rem; color:#64748b; font-size:0.86rem">Không có đơn chờ chế biến</div>`}
+          ${todoOrders.length ? todoOrders.map(c => renderKitchenCard(c)).join('') : `<div style="text-align:center; padding:1.5rem; color:#64748b; font-size:0.86rem">Không có lượt món chờ chế biến</div>`}
         </div>
       </article>
 
-      <!-- Cột 2: Đang nấu -->
       <article class="dashboard-panel" style="background:#fff1f2; border:1px solid #fecdd3">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.85rem; padding-bottom:0.6rem; border-bottom:2px solid #e11d48">
-          <h3 style="margin:0; font-size:1rem; font-weight:800; color:#be123c"><i class="fa-solid fa-fire"></i> 2. Bếp đang làm (PREPARING)</h3>
-          <span class="badge-inline" style="background:#ffe4e6; color:#be123c; font-weight:800">${doingOrders.length} đơn</span>
+          <h3 style="margin:0; font-size:1rem; font-weight:800; color:#be123c"><i class="fa-solid fa-fire"></i> 2. Bếp đang làm (COOKING)</h3>
+          <span class="badge-inline" style="background:#ffe4e6; color:#be123c; font-weight:800">${doingOrders.length} lượt</span>
         </div>
         <div style="display:grid; gap:0.8rem">
-          ${doingOrders.length ? doingOrders.map(o => renderKitchenCard(o, 'doing')).join('') : `<div style="text-align:center; padding:1.5rem; color:#64748b; font-size:0.86rem">Chưa có món đang nấu</div>`}
+          ${doingOrders.length ? doingOrders.map(c => renderKitchenCard(c)).join('') : `<div style="text-align:center; padding:1.5rem; color:#64748b; font-size:0.86rem">Chưa có món đang nấu</div>`}
         </div>
       </article>
 
-      <!-- Cột 3: Đã xong (READY) -->
       <article class="dashboard-panel" style="background:#f0fdf4; border:1px solid #bbf7d0">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.85rem; padding-bottom:0.6rem; border-bottom:2px solid #16a34a">
-          <h3 style="margin:0; font-size:1rem; font-weight:800; color:#15803d"><i class="fa-solid fa-bell-concierge"></i> 3. Hoàn thành / Chờ bưng (READY)</h3>
-          <span class="badge-inline" style="background:#dcfce7; color:#15803d; font-weight:800">${doneOrders.length} đơn</span>
+          <h3 style="margin:0; font-size:1rem; font-weight:800; color:#15803d"><i class="fa-solid fa-bell-concierge"></i> 3. Hoàn thành / Chờ bưng (DONE)</h3>
+          <span class="badge-inline" style="background:#dcfce7; color:#15803d; font-weight:800">${doneOrders.length} lượt</span>
         </div>
         <div style="display:grid; gap:0.8rem">
-          ${doneOrders.length ? doneOrders.map(o => renderKitchenCard(o, 'done')).join('') : `<div style="text-align:center; padding:1.5rem; color:#64748b; font-size:0.86rem">Chưa có đơn hoàn thành chờ phục vụ</div>`}
+          ${doneOrders.length ? doneOrders.map(c => renderKitchenCard(c)).join('') : `<div style="text-align:center; padding:1.5rem; color:#64748b; font-size:0.86rem">Chưa có món hoàn thành chờ bưng</div>`}
         </div>
       </article>
     </div>
@@ -2253,7 +2272,7 @@ function renderEntityView(view) {
         <p class="entity-page-copy">${escapeHtml(VIEW_META[view].description)}</p>
       </div>
       <div class="entity-page-actions">
-        ${config.allowCreate ? `<button class="btn btn-primary" data-action="create-record" data-view="${view}"><i class="fa-solid fa-plus" style="margin-right:0.4rem"></i>${escapeHtml(config.createLabel)}</button>` : ''}
+        ${(config.allowCreate && !(view === 'orders' && String(state.user?.role || '').toUpperCase() === 'ADMIN')) ? `<button class="btn btn-primary" data-action="create-record" data-view="${view}"><i class="fa-solid fa-plus" style="margin-right:0.4rem"></i>${escapeHtml(config.createLabel)}</button>` : (view === 'orders' || view === 'tables') && String(state.user?.role || '').toUpperCase() === 'ADMIN' ? `<span class="badge-inline" style="background:#e2e8f0; color:#334155; font-weight:800; padding:0.45rem 0.85rem"><i class="fa-regular fa-eye"></i> Chế độ Chỉ xem (Giám sát)</span>` : ''}
       </div>
     </section>
 
@@ -2685,11 +2704,12 @@ function renderViewContent(view, records, mode) {
 
   if (view === 'products') return renderProductsGrid(records);
   if (view === 'categories') return renderCategoriesGrid(records);
-  if (view === 'tables') return renderTablesFloorGrid(records, state.activeTabs.tables || 'ALL', state.data.orders, state.data.reservations);
+  const isAdminReadOnly = String(state.user?.role || '').toUpperCase() === 'ADMIN';
+  if (view === 'tables') return renderTablesFloorGrid(records, state.activeTabs.tables || 'ALL', state.data.orders, state.data.reservations, { readOnly: isAdminReadOnly });
   if (view === 'reservations') return renderReservationsGrid(records);
-  if (view === 'orders') return renderOrdersGrid(records, state.activeTabs.orders || 'ALL', state.data.tables);
+  if (view === 'orders') return renderOrdersGrid(records, state.activeTabs.orders || 'ALL', state.data.tables, { readOnly: isAdminReadOnly });
   if (view === 'payments') return renderPaymentsGrid(records, state.activeTabs.payments || 'ALL', state.data.tables);
-  if (view === 'users') return renderUsersGrid(records);
+  if (view === 'users') return renderUsersGrid(records, state.activeTabs.users || 'ALL');
   if (view === 'reviews') return renderReviewsGrid(records);
 
   return renderDataTable(view, records);
@@ -3175,7 +3195,78 @@ function renderModal() {
     return renderTableQrModal(state.modal.record);
   }
 
+  if (state.modal.kind === 'order-detail') {
+    return renderOrderDetailModal(state.modal.record);
+  }
+
   return '';
+}
+
+function renderOrderDetailModal(order) {
+  if (!order) return '';
+  const tInfo = getOrderTableInfo(order, state.data.tables || []);
+  const customerName = order.User?.fullName || (order.user_id ? `Thành viên #${order.user_id}` : 'Khách vãng lai');
+  const items = order.OrderItems || [];
+  const itemStatusMap = {
+    PENDING_APPROVAL: { text: 'Chờ duyệt chuyển Bếp', bg: '#fef3c7', fg: '#b45309' },
+    WAITING: { text: 'Chờ bếp nấu', bg: '#e0f2fe', fg: '#0369a1' },
+    COOKING: { text: 'Đang nấu', bg: '#ffe4e6', fg: '#be123c' },
+    DONE: { text: 'Đã xong • Chờ bưng', bg: '#dcfce7', fg: '#15803d' },
+    SERVED: { text: 'Đã phục vụ', bg: '#f1f5f9', fg: '#475569' },
+    CANCELLED: { text: 'Đã hủy', bg: '#fee2e2', fg: '#dc2626' }
+  };
+
+  return `
+    <div class="modal-backdrop" data-action="close-modal">
+      <div class="modal-card" data-action="stop-propagation" style="max-width:600px">
+        <div class="modal-head">
+          <div>
+            <h3 class="modal-title"><i class="fa-solid fa-receipt text-accent" style="margin-right:0.4rem"></i>Chi tiết Đơn hàng #${order.id}</h3>
+            <div class="subtle">${escapeHtml(tInfo.label)} • Khách: <strong>${escapeHtml(customerName)}</strong> • ${formatDateTime(order.created_at || order.createdAt)}</div>
+          </div>
+          <button type="button" class="btn btn-ghost btn-small" data-action="close-modal"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div class="modal-body" style="display:grid; gap:0.9rem; padding:1rem 0">
+          <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:0.5rem; padding:0.75rem 1rem; border-radius:12px; background:#f8fafc; border:1px solid #e2e8f0; font-size:0.86rem">
+            <span>Trạng thái đơn: <strong>${escapeHtml(order.status)}</strong></span>
+            <span>Thanh toán: <strong style="color:${order.paymentStatus === 'PAID' ? '#15803d' : '#d97706'}">${order.paymentStatus === 'PAID' ? 'Đã thanh toán' : 'Chưa thanh toán'}</strong></span>
+            ${order.voucherCode ? `<span>Voucher: <strong style="color:#7c3aed">${escapeHtml(order.voucherCode)}</strong></span>` : ''}
+          </div>
+          <div style="display:grid; gap:0.5rem; max-height:300px; overflow-y:auto">
+            ${items.map(it => {
+              const st = itemStatusMap[String(it.status || 'WAITING').toUpperCase()] || itemStatusMap.WAITING;
+              return `
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; padding:0.65rem 0.85rem; border:1px solid #e2e8f0; border-radius:12px; background:#fff">
+                  <div>
+                    <div style="font-weight:700; color:#0f172a">
+                      <span class="badge-inline" style="background:#f1f5f9; color:#334155; font-size:0.72rem; margin-right:4px">Lượt ${Number(it.roundNumber || 1)}</span>
+                      ${escapeHtml(it.Product?.name || `Món #${it.product_id}`)} × ${it.quantity}
+                    </div>
+                    ${it.note ? `<div style="font-size:0.76rem; color:#d97706; margin-top:2px">📝 ${escapeHtml(it.note)}</div>` : ''}
+                  </div>
+                  <div style="text-align:right; flex-shrink:0">
+                    <div style="font-weight:800; color:#004ac6">${formatCurrency(it.totalPrice || 0)}</div>
+                    <span class="badge-inline" style="background:${st.bg}; color:${st.fg}; font-size:0.7rem; font-weight:700">${st.text}</span>
+                  </div>
+                </div>
+              `;
+            }).join('') || '<div class="muted">Đơn chưa có chi tiết món ăn.</div>'}
+          </div>
+          ${order.note ? `<div style="padding:0.6rem 0.85rem; border-radius:10px; background:#fffbeb; border:1px solid #fde68a; font-size:0.83rem; color:#92400e"><strong>📝 Ghi chú:</strong> ${escapeHtml(order.note)}</div>` : ''}
+          <div style="padding:0.85rem 1rem; border-radius:12px; background:#f8fafc; border:1px solid #cbd5e1; display:grid; gap:0.35rem; font-size:0.88rem">
+            <div style="display:flex; justify-content:space-between"><span>Tạm tính:</span><strong>${formatCurrency(order.totalPrice || 0)}</strong></div>
+            <div style="display:flex; justify-content:space-between; color:#15803d"><span>Giảm giá (Hạng thẻ / Voucher):</span><strong>-${formatCurrency(order.discountAmount || 0)}</strong></div>
+            <div style="display:flex; justify-content:space-between; font-size:1.05rem; border-top:1px dashed #cbd5e1; padding-top:0.4rem; margin-top:0.2rem">
+              <strong>Tổng thanh toán:</strong><strong style="color:#004ac6">${formatCurrency(order.finalPrice ?? order.totalPrice ?? 0)}</strong>
+            </div>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-primary" data-action="close-modal">Đóng</button>
+        </div>
+      </div>
+    </div>
+  `;
 }
 
 function renderTableQrModal(tableData) {
@@ -3361,6 +3452,7 @@ function renderField(view, field, value, record) {
         value="${escapeHtml(inputValue)}"
         ${autoCompleteAttr}
         ${field.min !== undefined ? `min="${field.min}"` : ''}
+        ${field.max !== undefined ? `max="${field.max}"` : ''}
         ${field.step ? `step="${field.step}"` : ''}
         ${field.required ? 'required' : ''}
         placeholder="${escapeHtml(field.placeholder || (field.type === 'password' && record ? 'Để trống nếu giữ nguyên mật khẩu cũ' : ''))}"
@@ -3615,9 +3707,12 @@ function renderTableBulkModal() {
 
 function renderToast(item) {
   return `
-    <div class="toast">
-      <h4 class="toast-title">${escapeHtml(item.title)}</h4>
-      <p class="toast-text">${escapeHtml(item.text)}</p>
+    <div class="toast" style="display:flex; justify-content:space-between; align-items:flex-start; gap:0.6rem">
+      <div>
+        <h4 class="toast-title">${escapeHtml(item.title)}</h4>
+        <p class="toast-text">${escapeHtml(item.text)}</p>
+      </div>
+      <button type="button" data-action="close-toast" data-id="${escapeHtml(item.id)}" style="background:transparent; border:0; color:inherit; font-size:1rem; cursor:pointer; padding:0 4px" aria-label="Đóng">×</button>
     </div>
   `;
 }
@@ -3757,9 +3852,21 @@ function bindGlobalEvents() {
         case 'reservation-cancel':
           await simpleAction(`/api/reservations/${id}/cancel`, { method: 'PUT' }, 'Đã hủy đặt bàn');
           break;
+        case 'close-toast':
+          state.toast = state.toast.filter(t => String(t.id) !== String(id));
+          renderToasts();
+          break;
+        case 'open-order-detail-modal': {
+          const ord = (state.data.orders || []).find(o => String(o.id) === String(id));
+          if (ord) {
+            state.modal = { kind: 'order-detail', record: ord };
+            render();
+          }
+          break;
+        }
         case 'reply-review': {
           const currentReply = target.dataset.reply || '';
-          const replyText = window.prompt('Nhập nội dung phản hồi của Nhà hàng FutureSushi cho đánh giá này:', currentReply);
+          const replyText = await window.uiPrompt('Nhập nội dung phản hồi của Nhà hàng FutureSushi cho đánh giá này:', currentReply, { title: 'Phản hồi đánh giá khách hàng' });
           if (replyText === null) break;
           await simpleAction(`/api/reviews/${id}/reply`, {
             method: 'PUT',
@@ -3957,7 +4064,7 @@ function bindGlobalEvents() {
           const orderId = target.dataset.orderId;
           const itemId = target.dataset.itemId;
           const prodName = target.dataset.productName || 'Món ăn';
-          const reason = prompt(`Báo hết món đột xuất & hủy món "${prodName}" khỏi Đơn #${orderId}?\nNhập lý do báo hủy (Món sẽ tự động chuyển sang Tạm ngưng trên Menu và ghi Log ca thu ngân):`, 'Hết nguyên liệu đột xuất tại Bếp');
+          const reason = await window.uiPrompt(`Báo hết món đột xuất & hủy món "${prodName}" khỏi Đơn #${orderId}?\nNhập lý do báo hủy (món sẽ chuyển sang Tạm hết trên Menu):`, 'Hết nguyên liệu đột xuất tại Bếp', { title: 'Báo hết & Hủy món', danger: true });
           if (reason !== null) {
             const res = await api(`/api/orders/${orderId}/items/${itemId}/cancel`, {
               method: 'PUT',
@@ -4026,7 +4133,8 @@ function bindGlobalEvents() {
           break;
         }
         case 'cancel-order': {
-          if (confirm(`Bạn chắc chắn muốn HỦY bỏ Đơn hàng #${id}?`)) {
+          const ok = await window.uiConfirm(`Bạn chắc chắn muốn HỦY bỏ Đơn hàng #${id}?`, { title: 'Xác nhận hủy đơn', danger: true, confirmText: 'Hủy đơn' });
+          if (ok) {
             await simpleAction(`/api/orders/${id}/status`, {
               method: 'PUT',
               body: JSON.stringify({ status: 'CANCELLED' })
@@ -4061,10 +4169,10 @@ function bindGlobalEvents() {
               navigator.clipboard.writeText(url).then(() => {
                 toast('success', 'Đã sao chép liên kết', 'Đường dẫn gọi món bàn đã được sao chép.');
               }).catch(() => {
-                prompt('Sao chép liên kết gọi món bàn:', url);
+                window.uiPrompt('Sao chép liên kết gọi món bàn:', url, { title: 'Liên kết gọi món' });
               });
             } else {
-              prompt('Sao chép liên kết gọi món bàn:', url);
+              window.uiPrompt('Sao chép liên kết gọi món bàn:', url, { title: 'Liên kết gọi món' });
             }
           }
           break;
@@ -4575,7 +4683,8 @@ async function deleteRecord(view, id) {
     ? 'Bạn chắc chắn muốn xóa đánh giá này?'
     : `Bạn chắc chắn muốn xóa ${VIEW_META[view].title.toLowerCase()} #${id}?`;
 
-  if (!window.confirm(message)) return;
+  const confirmed = await window.uiConfirm(message, { title: 'Xác nhận xóa', danger: true, confirmText: 'Xóa bản ghi' });
+  if (!confirmed) return;
 
   const config = ENTITY_CONFIGS[view];
   if (view === 'reviews') {

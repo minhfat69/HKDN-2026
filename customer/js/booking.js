@@ -358,6 +358,18 @@ function renderReservation(item) {
         <p>📝 ${item.note || "Không có"}</p>
         <span class="status ${statusClass(st)}">${statusText(st)}</span>
 
+        ${st === "CHECKED_IN" && tableNum ? `
+            <a href="order.html?qr=TABLE_${encodeURIComponent(tableNum)}&resId=${item.id}" class="btn btn-primary" style="display:block; margin-top:12px; width:100%; text-align:center; text-decoration:none; background:linear-gradient(135deg,#16a34a,#15803d); font-weight:700;">
+                🍽️ Gọi món ngay (Bàn #${tableNum})
+            </a>
+        ` : ""}
+
+        ${st === "COMPLETED" ? `
+            <div style="margin-top:10px; font-size:12px; color:#94a3b8;">
+                🔒 Đã thanh toán & hoàn tất — quyền gọi món từ xa vào bàn cũ đã được khóa.
+            </div>
+        ` : ""}
+
         ${canCancel ? (
             isTooClose
                 ? `<div style="margin-top:12px; display:grid; gap:6px;">

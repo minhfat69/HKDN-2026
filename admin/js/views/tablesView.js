@@ -35,7 +35,8 @@ function resolveReservationCustomerInfo(res, allUsers = []) {
   };
 }
 
-export function renderTablesFloorGrid(tables, activeFilter = 'ALL', orders = [], reservations = []) {
+export function renderTablesFloorGrid(tables, activeFilter = 'ALL', orders = [], reservations = [], options = {}) {
+  const readOnly = Boolean(options?.readOnly);
   if (!tables || tables.length === 0) {
     return `<div class="empty-state"><strong>Chưa có dữ liệu bàn ăn</strong><p>Bấm Thêm bàn ăn để tạo mới hoặc nạp dữ liệu hàng loạt.</p></div>`;
   }
@@ -204,22 +205,28 @@ export function renderTablesFloorGrid(tables, activeFilter = 'ALL', orders = [],
 
             <!-- Action Buttons Row -->
             <div class="row-actions" style="gap:0.4rem; justify-content:space-between; align-items:center; flex-wrap:wrap">
-              <select class="table-quick-select" data-action="table-status-select" data-id="${table.id}" style="font-weight:700; flex:1; min-width:115px" title="Đổi trạng thái bàn">
-                <option value="AVAILABLE" ${st === 'AVAILABLE' ? 'selected' : ''}>🟢 Bàn trống</option>
-                <option value="BOOKED" ${st === 'BOOKED' ? 'selected' : ''}>🔵 Đặt trước</option>
-                <option value="OCCUPIED" ${st === 'OCCUPIED' ? 'selected' : ''}>🟡 Đang ăn</option>
-                <option value="CLEANING" ${st === 'CLEANING' ? 'selected' : ''}>🟣 Cần dọn</option>
-              </select>
+              ${readOnly ? `
+                <span class="badge-inline" style="background:#f1f5f9; color:#475569; font-weight:700; flex:1; justify-content:center">
+                  <i class="fa-regular fa-eye"></i> Chỉ xem giám sát
+                </span>
+              ` : `
+                <select class="table-quick-select" data-action="table-status-select" data-id="${table.id}" style="font-weight:700; flex:1; min-width:115px" title="Đổi trạng thái bàn">
+                  <option value="AVAILABLE" ${st === 'AVAILABLE' ? 'selected' : ''}>🟢 Bàn trống</option>
+                  <option value="BOOKED" ${st === 'BOOKED' ? 'selected' : ''}>🔵 Đặt trước</option>
+                  <option value="OCCUPIED" ${st === 'OCCUPIED' ? 'selected' : ''}>🟡 Đang ăn</option>
+                  <option value="CLEANING" ${st === 'CLEANING' ? 'selected' : ''}>🟣 Cần dọn</option>
+                </select>
 
-              <button type="button" class="btn btn-secondary btn-small" data-action="create-order-for-table" data-table-id="${table.id}" data-user-id="${resCustInfo?.user_id || ''}" data-phone="${escapeHtml(resCustInfo?.phone || '')}" style="font-weight:700; padding:0.4rem 0.65rem" title="Tạo đơn gọi món cho bàn này (Tự động đồng bộ khách đặt bàn)">
-                <i class="fa-solid fa-utensils"></i> Gọi món
-              </button>
+                <button type="button" class="btn btn-secondary btn-small" data-action="create-order-for-table" data-table-id="${table.id}" data-user-id="${resCustInfo?.user_id || ''}" data-phone="${escapeHtml(resCustInfo?.phone || '')}" style="font-weight:700; padding:0.4rem 0.65rem" title="Tạo đơn gọi món cho bàn này (Tự động đồng bộ khách đặt bàn)">
+                  <i class="fa-solid fa-utensils"></i> Gọi món
+                </button>
+              `}
 
               <button type="button" class="btn btn-primary btn-small" data-action="open-table-qr-modal" data-id="${table.id}" data-number="${table.tableNumber}" data-capacity="${table.capacity || 4}" data-code="${escapeHtml(qrCodeString)}" data-url="${escapeHtml(targetUrl)}" data-img="${escapeHtml(qrImageSrc)}" style="font-weight:800; padding:0.4rem 0.7rem" title="Mở mã QR bàn">
                 <i class="fa-solid fa-qrcode"></i> QR
               </button>
 
-              ${activeOrder && paymentStatus !== 'PAID' && ['READY', 'COMPLETED'].includes(orderStatus) ? `
+              ${!readOnly && activeOrder && paymentStatus !== 'PAID' && ['READY', 'COMPLETED'].includes(orderStatus) ? `
                 <button class="btn btn-primary btn-small" data-action="open-admin-checkout" data-id="${activeOrder.id}" data-table="${table.tableNumber}" data-customer="${escapeHtml(customerDisplay)}" data-amount="${orderTotal}" data-items="${itemsCount}" data-status="${orderStatus}" style="font-weight:800; background:#15803d" title="Thanh toán đơn hàng">
                   <i class="fa-solid fa-credit-card"></i> Thu tiền
                 </button>

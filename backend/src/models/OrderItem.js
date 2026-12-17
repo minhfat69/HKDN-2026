@@ -22,8 +22,13 @@ module.exports = (sequelize) => {
         note: {
             type: DataTypes.TEXT,
         },
+        roundNumber: {
+            type: DataTypes.INTEGER,
+            allowNull: false,
+            defaultValue: 1,
+        },
         status: {
-            type: DataTypes.ENUM("WAITING", "COOKING", "DONE", "CANCELLED"),
+            type: DataTypes.ENUM("PENDING_APPROVAL", "WAITING", "COOKING", "DONE", "SERVED", "CANCELLED"),
             defaultValue: "WAITING",
         },
     }, {

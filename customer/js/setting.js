@@ -593,6 +593,18 @@ async function renderBookings(content) {
                             <br>
                             Trạng thái: <strong>${resStatusLabels[stKey] || stKey}</strong>
                             ${booking.note ? `<br>Ghi chú: ${escapeSettingHtml(booking.note)}` : ""}
+                            ${stKey === "CHECKED_IN" && tableNum ? `
+                                <div style="margin-top:10px;">
+                                    <a href="order.html?qr=TABLE_${encodeURIComponent(tableNum)}&resId=${booking.id}" class="btn btn-primary" style="display:inline-flex; align-items:center; gap:6px; text-decoration:none; background:linear-gradient(135deg,#16a34a,#15803d); font-weight:700; padding:8px 14px; border-radius:8px; color:#fff;">
+                                        🍽️ Gọi món ngay (Bàn #${tableNum})
+                                    </a>
+                                </div>
+                            ` : ""}
+                            ${stKey === "COMPLETED" ? `
+                                <div style="margin-top:8px; font-size:12px; color:#94a3b8;">
+                                    🔒 Đã thanh toán & hoàn tất — quyền gọi món từ xa vào bàn cũ đã được khóa.
+                                </div>
+                            ` : ""}
 
                         </div>
 
@@ -1039,7 +1051,7 @@ function renderPoints(content) {
                 <div class="points-progress-card" style="margin-top:16px;">
                     <div style="margin-bottom:12px;">
                         <h3 style="margin-bottom:4px;">🏆 Bảng Hạng Thành Viên & Điều Kiện Lên Hạng</h3>
-                        <p style="font-size:13px; color:#a1a1aa;">Mỗi đơn hàng thanh toán được tích <strong>+1%</strong> điểm thưởng (1 điểm = 1đ, VD: đơn 100.000đ tích 1.000 điểm). Hạng thẻ tự động thăng cấp khi đạt mốc điểm hoặc tổng chi tiêu:</p>
+                        <p style="font-size:13px; color:#a1a1aa;">Mỗi đơn hàng thanh toán được tích <strong>+1%</strong> điểm thưởng. <strong>Điểm tích lũy chỉ cộng dồn để xét thăng hạng & mở khóa Voucher</strong> (không bị trừ điểm, không bao giờ tuột hạng):</p>
                     </div>
                     <div id="tierRoadmapGrid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:10px;">
                         <div class="tier-road-card" data-tier="MEMBER" style="padding:12px; border-radius:12px; background:#222225; border:1px solid #34343a;">
@@ -1249,7 +1261,7 @@ async function loadMyPoints() {
             } else {
 
                 remainingElement.textContent =
-                    `Còn ${remaining} điểm`;
+                    `Còn ${remaining.toLocaleString("vi-VN")} điểm`;
 
             }
 

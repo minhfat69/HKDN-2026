@@ -34,15 +34,17 @@ export function renderUsersGrid(users, activeFilter = 'ALL') {
               </div>
             </div>
 
-            <div style="margin:0.8rem 0; padding:0.6rem; background:#f8fafc; border-radius:10px; border:1px solid #f1f5f9; display:grid; grid-template-columns:1fr 1fr; gap:0.4rem; font-size:0.8rem">
+            <div style="margin:0.8rem 0; padding:0.6rem; background:#f8fafc; border-radius:10px; border:1px solid #f1f5f9; display:grid; grid-template-columns:${roleStr === 'CUSTOMER' ? '1fr 1fr' : '1fr'}; gap:0.4rem; font-size:0.8rem">
               <div>
                 <span class="muted" style="display:block">Vai trò</span>
                 ${statusChip(roleStr, roleStr)}
               </div>
-              <div>
-                <span class="muted" style="display:block">Điểm thưởng</span>
-                <strong style="color:#d97706">🪙 ${formatNumber(user.points ?? 0)} p</strong>
-              </div>
+              ${roleStr === 'CUSTOMER' ? `
+                <div>
+                  <span class="muted" style="display:block">Điểm tích lũy (${escapeHtml(user.tier || 'MEMBER')})</span>
+                  <strong style="color:#d97706">🪙 ${formatNumber(user.points ?? 0)} p</strong>
+                </div>
+              ` : ''}
             </div>
 
             <div class="row-actions" style="display:grid; grid-template-columns:1fr 1fr; gap:0.4rem; margin-top:auto">

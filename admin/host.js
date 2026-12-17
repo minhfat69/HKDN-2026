@@ -7,6 +7,7 @@ let selectedTableId = null;
 let tables = [];
 let reservationsList = [];
 let waitlistList = [];
+let ordersList = [];
 let productsList = [];
 let hostOrderTable = null;
 let hostOrderCart = {}; // { productId: qty }
@@ -29,13 +30,51 @@ function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-function toast(msg) {
+function toast(msg, type = 'info') {
+  if (typeof window.uiToast === 'function') {
+    window.uiToast(type, 'Lễ tân / Phục vụ', msg, 3500);
+    return;
+  }
   const el = document.getElementById('toast');
   if (!el) return;
   el.textContent = msg;
   el.style.display = 'block';
   clearTimeout(toast.t);
-  toast.t = setTimeout(() => { el.style.display = 'none'; }, 4500);
+  toast.t = setTimeout(() => { el.style.display = 'none'; }, 3800);
+}
+
+function renderPendingQrOrders(list) {
+  const container = document.getElementById('pendingQrOrders');
+  if (!container) return;
+  const rows = (list || []).filter(o =>
+    String(o.status).toUpperCase() !== 'CANCELLED' &&
+    String(o.paymentStatus).toUpperCase() !== 'PAID' &&
+    (o.OrderItems || []).some(i => String(i.status || '').toUpperCase() === 'PENDING_APPROVAL')
+  );
+
+  container.innerHTML = rows.map(o => {
+    const tableNum = o.RestaurantTable?.tableNumber || tables.find(t => Number(t.id) === Number(o.table_id))?.tableNumber || o.table_id || '?';
+    const pendingItems = (o.OrderItems || []).filter(i => String(i.status || '').toUpperCase() === 'PENDING_APPROVAL');
+    const itemsHtml = pendingItems.map(i => `<li><b>${esc(i.Product?.name || ('Món #' + i.product_id))}</b> × ${esc(i.quantity)}${i.note ? ` <i>(${esc(i.note)})</i>` : ''}</li>`).join('');
+    return `
+      <div class="item" style="border-color:#93c5fd; background:#f8fbff;">
+        <div class="top">
+          <b>Đơn #${o.id} · Bàn #${esc(tableNum)}</b>
+          <span class="pill PENDING">⏳ Chờ duyệt chuyển Bếp</span>
+        </div>
+        <div class="meta">Khách: <b>${esc(o.User?.fullName || 'Khách tại bàn')}</b></div>
+        <ul style="margin:0.4rem 0 0.6rem 1.2rem; font-size:0.85rem; color:#1e293b;">${itemsHtml}</ul>
+        <div class="actions">
+          <button type="button" class="primary" data-approve-kitchen="${o.id}">
+            <i class="fa-solid fa-paper-plane"></i> Xác nhận chuyển Bếp
+          </button>
+          <button type="button" class="danger" data-reject-order="${o.id}">
+            <i class="fa-solid fa-xmark"></i> Hủy đơn
+          </button>
+        </div>
+      </div>
+    `;
+  }).join('') || '<p class="empty">Hiện không có đơn khách tự gọi nào chờ duyệt.</p>';
 }
 
 async function api(path, options = {}) {
@@ -300,19 +339,21 @@ async function refresh() {
     return;
   }
   try {
-    const [t, r, w] = await Promise.all([api('/api/tables'), api('/api/reservations'), api('/api/waitlist')]);
+    const [t, r, w, o] = await Promise.all([api('/api/tables'), api('/api/reservations'), api('/api/waitlist'), api('/api/orders').catch(() => [])]);
     tables = Array.isArray(t) ? t : [];
     reservationsList = Array.isArray(r) ? r : [];
     waitlistList = Array.isArray(w) ? w : [];
+    ordersList = Array.isArray(o) ? o : [];
 
     if (selectedTableId && !tables.some(x => Number(x.id) === Number(selectedTableId) && String(x.status).toUpperCase() === 'AVAILABLE')) {
       selectedTableId = null;
     }
     renderCleaningAlerts();
     renderTables();
+    renderPendingQrOrders(ordersList);
     renderReservations(reservationsList);
     renderWaitlist(waitlistList);
-  } catch (e) { toast(e.message); }
+  } catch (e) { toast(e.message, 'danger'); }
 }
 
 document.getElementById('who').textContent = user ? `— ${user.fullName || user.username} (${user.role})` : '';
@@ -377,45 +418,54 @@ document.addEventListener('click', async e => {
   }
 
   try {
-    if (b.dataset.cleanDone) {
+    if (b.dataset.approveKitchen) {
+      const r = await api(`/api/orders/${b.dataset.approveKitchen}/approve-to-kitchen`, { method: 'PUT' });
+      toast(r?.message || 'Đã xác nhận và đẩy đơn xuống Bếp KDS!', 'success');
+    } else if (b.dataset.rejectOrder) {
+      const ok = await window.uiConfirm(`Xác nhận hủy Đơn #${b.dataset.rejectOrder}?`, { title: 'Từ chối đơn gọi món', danger: true, confirmText: 'Hủy đơn' });
+      if (!ok) return;
+      await api(`/api/orders/${b.dataset.rejectOrder}/status`, { method: 'PUT', body: JSON.stringify({ status: 'CANCELLED' }) });
+      toast(`Đã hủy Đơn #${b.dataset.rejectOrder}`, 'warning');
+    } else if (b.dataset.cleanDone) {
       await api(`/api/tables/${b.dataset.cleanDone}/status`, { method: 'PUT', body: JSON.stringify({ status: 'AVAILABLE' }) });
-      toast('Đã xác nhận dọn bàn xong! Bàn sẵn sàng đón khách mới.');
+      toast('Đã xác nhận dọn bàn xong! Bàn sẵn sàng đón khách mới.', 'success');
     } else if (b.dataset.confirmRes) {
       const r = await api(`/api/reservations/${b.dataset.confirmRes}/confirm`, { method: 'PUT' });
-      toast(r?.message || 'Đã duyệt đặt bàn!');
+      toast(r?.message || 'Đã duyệt đặt bàn!', 'success');
     } else if (b.dataset.checkin) {
       const r = await api(`/api/reservations/${b.dataset.checkin}/check-in`, { method: 'PUT' });
-      toast(r?.message || 'Đã xác nhận nhận bàn thành công!');
+      toast(r?.message || 'Đã xác nhận nhận bàn thành công!', 'success');
     } else if (b.dataset.cancelRes) {
-      const reason = prompt('Nhập lý do hủy lịch đặt bàn (VD: Khách báo bận, không đến):', 'Khách báo hủy');
+      const reason = await window.uiPrompt('Nhập lý do hủy lịch đặt bàn (VD: Khách báo bận, không đến):', 'Khách báo hủy', { title: 'Hủy lịch đặt bàn', danger: true });
       if (reason === null) return;
       const r = await api(`/api/reservations/${b.dataset.cancelRes}/cancel`, {
         method: 'PUT',
         body: JSON.stringify({ reason: reason.trim() || 'Lễ tân hủy lịch' })
       });
-      toast(r?.message || 'Đã hủy lịch đặt bàn');
+      toast(r?.message || 'Đã hủy lịch đặt bàn', 'warning');
     } else if (b.dataset.notify) {
       const r = await api(`/api/waitlist/${b.dataset.notify}/notify`, { method: 'PUT' });
-      toast(`Đã báo khách: ${r.smsText}`);
+      toast(`Đã báo khách: ${r.smsText}`, 'success');
       try { await navigator.clipboard.writeText(r.smsText); } catch (_) {}
     } else if (b.dataset.seat) {
       const wlId = b.dataset.seat;
       const selectEl = document.querySelector(`select[data-wl-table="${wlId}"]`);
       const chosenTableId = selectEl?.value ? Number(selectEl.value) : (selectedTableId || null);
-      if (!chosenTableId) return toast('Hiện chưa có bàn trống nào để xếp khách!');
+      if (!chosenTableId) return toast('Hiện chưa có bàn trống nào để xếp khách!', 'warning');
       const r = await api(`/api/waitlist/${wlId}/seat`, {
         method: 'PUT',
         body: JSON.stringify({ table_id: chosenTableId })
       });
-      toast(r.message || 'Đã xếp bàn thành công!');
+      toast(r.message || 'Đã xếp bàn thành công!', 'success');
       selectedTableId = null;
     } else if (b.dataset.wstatus) {
-      if (!confirm('Xác nhận thao tác này?')) return;
+      const ok = await window.uiConfirm('Xác nhận thao tác cập nhật trạng thái hàng chờ này?', { title: 'Cập nhật hàng chờ', danger: true });
+      if (!ok) return;
       await api(`/api/waitlist/${b.dataset.wstatus}/status`, {
         method: 'PUT',
         body: JSON.stringify({ status: b.dataset.to })
       });
-      toast('Đã cập nhật trạng thái hàng chờ');
+      toast('Đã cập nhật trạng thái hàng chờ', 'info');
     } else return;
   } catch (err) { toast(err.message); }
   refresh();

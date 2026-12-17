@@ -24,6 +24,15 @@ sequelize.sync().then(async () => {
         console.log('Database schema column paymentMethod altered successfully.');
         // Cho DB cũ: thêm role HOST vào cột ENUM (sync() không tự sửa ENUM đã tồn tại)
         await sequelize.query("ALTER TABLE users MODIFY COLUMN role ENUM('CUSTOMER','HOST','STAFF','KITCHEN','ADMIN') NOT NULL DEFAULT 'CUSTOMER';");
+        // Mở rộng trạng thái OrderItem hỗ trợ Chờ duyệt QR (PENDING_APPROVAL), Lượt gọi (roundNumber) & Đã phục vụ (SERVED)
+        await sequelize.query("ALTER TABLE order_items MODIFY COLUMN status ENUM('PENDING_APPROVAL','WAITING','COOKING','DONE','SERVED','CANCELLED') NOT NULL DEFAULT 'WAITING';");
+        await sequelize.query("ALTER TABLE order_items ADD COLUMN roundNumber INT NOT NULL DEFAULT 1;").catch(() => {});
+        // Bổ sung minTier cho Voucher & customerPhone cho Order để kiểm soát giới hạn 1 lần/mã theo tài khoản/SĐT
+        await sequelize.query("ALTER TABLE vouchers ADD COLUMN minTier ENUM('ALL','MEMBER','SILVER','GOLD','VIP') NOT NULL DEFAULT 'ALL';").catch(() => {});
+        await sequelize.query("ALTER TABLE orders ADD COLUMN customerPhone VARCHAR(20) NULL;").catch(() => {});
+        // Cập nhật minTier chuẩn cho các mã mẫu cũ nếu đang để ALL
+        await sequelize.query("UPDATE vouchers SET minTier='VIP' WHERE code='VIP10' AND minTier='ALL';").catch(() => {});
+        await sequelize.query("UPDATE vouchers SET minTier='SILVER' WHERE code='SUSHI50K' AND minTier='ALL';").catch(() => {});
     } catch (err) {
         console.log('Column alter note:', err.message);
     }

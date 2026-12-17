@@ -112,31 +112,23 @@ exports.createOrder = async (req, res, next) => {
         }
 
         // Xử lý điểm thưởng (1 điểm = 1đ) + Voucher giảm giá + Chiết khấu hạng thành viên
+        // Điểm tích lũy chỉ dùng để xét thăng hạng (chỉ cộng dồn, KHÔNG trừ điểm khi đặt món)
         let discountAmount = 0;
-        const pointsToUse = parseInt(used_points) || 0;
+        const pointsToUse = 0;
         let appliedVoucherId = null;
         let appliedVoucherCode = null;
         let orderCustomerTier = 'GUEST';
+        let resolvedCustomerPhone = customerPhone ? String(customerPhone).trim() : null;
 
         if (user_id && typeof User?.findByPk === 'function') {
             const user = await User.findByPk(user_id, { transaction: t });
             if (user) {
                 orderCustomerTier = user.tier || 'MEMBER';
-                // 1. Luôn áp dụng chiết khấu hạng thẻ Thành viên (SILVER: 3%, GOLD: 5%, VIP: 10%)
+                if (!resolvedCustomerPhone && user.phone) resolvedCustomerPhone = String(user.phone).trim();
+                // Luôn áp dụng chiết khấu hạng thẻ Thành viên (SILVER: 3%, GOLD: 5%, VIP: 10%)
                 const tierRates = { MEMBER: 0, SILVER: 0.03, GOLD: 0.05, VIP: 0.10 };
                 const tierDisc = Math.round(totalPrice * (tierRates[user.tier] || 0));
                 discountAmount += tierDisc;
-
-                // 2. Nếu có dùng điểm tích lũy (1 điểm = 1đ)
-                if (pointsToUse > 0) {
-                    if (user.points >= pointsToUse) {
-                        discountAmount += pointsToUse;
-                        const newPoints = user.points - pointsToUse;
-                        await user.update({ points: newPoints }, { transaction: t });
-                    } else {
-                        throw new Error(`Số điểm tích lũy (${user.points}) không đủ để áp dụng (${pointsToUse})`);
-                    }
-                }
             }
         }
 
@@ -153,10 +145,15 @@ exports.createOrder = async (req, res, next) => {
                 throw new Error(`Mã giảm giá "${cleanCode}" đã hết lượt sử dụng!`);
             }
 
-            const { getVoucherTierRule, isTierEligibleForVoucher, TIER_LABEL } = require('./operationsController');
-            const tierRule = getVoucherTierRule(voucher.code);
+            const { getVoucherTierRule, isTierEligibleForVoucher, hasCustomerUsedVoucher, TIER_LABEL } = require('./operationsController');
+            const tierRule = getVoucherTierRule(voucher);
             if (!isTierEligibleForVoucher(orderCustomerTier, tierRule.requiredTier)) {
                 throw new Error(`Mã "${cleanCode}" ${tierRule.tierNote.toLowerCase()}. Hạng hiện tại của bạn: ${TIER_LABEL[orderCustomerTier] || orderCustomerTier}.`);
+            }
+
+            const alreadyUsed = await hasCustomerUsedVoucher(cleanCode, user_id, resolvedCustomerPhone, null, t);
+            if (alreadyUsed) {
+                throw new Error(`Tài khoản / SĐT này đã sử dụng mã "${cleanCode}" trước đó (mỗi mã chỉ áp dụng 1 lần)!`);
             }
 
             if (totalPrice < Number(voucher.minOrderValue || 0)) {
@@ -179,11 +176,14 @@ exports.createOrder = async (req, res, next) => {
         }
 
         const finalPrice = Math.max(0, totalPrice - discountAmount);
-        console.log(">>> Pricing calculation:", { totalPrice, discountAmount, finalPrice });
+        const callerRole = String(req.user?.role || '').toUpperCase();
+        const isStaffCreated = ['ADMIN', 'STAFF', 'HOST', 'KITCHEN'].includes(callerRole) && req.body.source !== 'CUSTOMER_QR';
+        // Khách tự đặt qua Web/QR -> trạng thái PENDING_APPROVAL để Lễ tân/Thu ngân duyệt trước khi đẩy xuống Bếp KDS
+        const initialItemStatus = isStaffCreated ? 'WAITING' : 'PENDING_APPROVAL';
+        const initialOrderStatus = isStaffCreated ? 'CONFIRMED' : 'PENDING';
 
-        // 3. CHỐNG CHỒNG ĐƠN TẠI CÙNG 1 BÀN:
-        // Nếu bàn này đang có một đơn hàng CHƯA THANH TOÁN (UNPAID) và đang hoạt động (PENDING/CONFIRMED/PREPARING/READY),
-        // hệ thống tự động GỘP món mới vào đơn hiện tại của bàn đó và cập nhật lại thông tin khách hàng (Vãng lai <-> Thành viên VIP) + tính lại tổng tiền!
+        // 3. TÁCH LƯỢT GỌI (roundNumber) TRÊN CÙNG HÓA ĐƠN CỦA BÀN:
+        // Không bao giờ cộng dồn món gọi thêm vào dòng món đã nấu/đã hoàn thành -> tạo lượt gọi mới để KDS tách thẻ độc lập!
         if (table_id && typeof Order?.findOne === 'function') {
             const existingActiveOrder = await Order.findOne({
                 where: {
@@ -196,61 +196,57 @@ exports.createOrder = async (req, res, next) => {
             });
 
             if (existingActiveOrder) {
-                // Gộp hoặc thêm các món mới vào đơn đang mở của bàn
+                const maxRound = (existingActiveOrder.OrderItems || []).reduce(
+                    (max, oi) => Math.max(max, Number(oi.roundNumber || 1)),
+                    0
+                );
+                const nextRound = maxRound + 1;
+
                 for (const newItem of orderItemsData) {
-                    const existingItem = (existingActiveOrder.OrderItems || []).find(
-                        oi => Number(oi.product_id) === Number(newItem.product_id) && String(oi.note || '') === String(newItem.note || '')
-                    );
-                    if (existingItem && typeof existingItem.update === 'function') {
-                        const nextQty = Number(existingItem.quantity || 0) + Number(newItem.quantity || 0);
-                        await existingItem.update({
-                            quantity: nextQty,
-                            totalPrice: nextQty * Number(existingItem.unitPrice || newItem.unitPrice || 0)
-                        }, { transaction: t });
-                    } else {
-                        await OrderItem.create({
-                            order_id: existingActiveOrder.id,
-                            product_id: newItem.product_id,
-                            quantity: newItem.quantity,
-                            unitPrice: newItem.unitPrice,
-                            totalPrice: newItem.totalPrice,
-                            note: newItem.note
-                        }, { transaction: t });
-                    }
+                    await OrderItem.create({
+                        order_id: existingActiveOrder.id,
+                        product_id: newItem.product_id,
+                        quantity: newItem.quantity,
+                        unitPrice: newItem.unitPrice,
+                        totalPrice: newItem.totalPrice,
+                        note: newItem.note,
+                        roundNumber: nextRound,
+                        status: initialItemStatus
+                    }, { transaction: t });
                 }
 
-                // Cập nhật lại khách hàng (nếu đổi từ Vãng lai sang Thành viên VIP hoặc ngược lại)
                 const mergedUserId = String(customerType || '').toUpperCase() === 'GUEST'
-                    ? null
+                    ? existingActiveOrder.user_id || null
                     : (user_id || existingActiveOrder.user_id || null);
 
                 const mergedTotalPrice = Number(existingActiveOrder.totalPrice || 0) + totalPrice;
-                let mergedDiscount = Number(existingActiveOrder.discountAmount || 0);
+                let mergedDiscount = Number(existingActiveOrder.discountAmount || 0) + (appliedVoucherCode ? (discountAmount) : 0);
 
-                // Tính lại ưu đãi hạng thẻ trên tổng đơn gộp nếu có Thành viên
                 if (mergedUserId && typeof User?.findByPk === 'function') {
                     const mergedMember = await User.findByPk(mergedUserId, { transaction: t });
                     if (mergedMember) {
                         const tierRates = { MEMBER: 0, SILVER: 0.03, GOLD: 0.05, VIP: 0.10 };
                         const tierDiscOnMerged = Math.round(mergedTotalPrice * (tierRates[mergedMember.tier] || 0));
-                        mergedDiscount = Math.max(mergedDiscount, tierDiscOnMerged + pointsToUse);
+                        mergedDiscount = Math.max(mergedDiscount, tierDiscOnMerged);
                     }
-                } else if (String(customerType || '').toUpperCase() === 'GUEST' && !voucherCode && !existingActiveOrder.voucher_id) {
-                    mergedDiscount = 0;
                 }
 
                 const mergedFinalPrice = Math.max(0, mergedTotalPrice - mergedDiscount);
                 const mergedNote = [existingActiveOrder.note, note].filter(Boolean).join(' | ');
+                const nextOrderStatus = isStaffCreated
+                    ? (String(existingActiveOrder.status).toUpperCase() === 'READY' ? 'CONFIRMED' : existingActiveOrder.status)
+                    : 'PENDING';
 
                 await existingActiveOrder.update({
                     user_id: mergedUserId,
+                    customerPhone: resolvedCustomerPhone || existingActiveOrder.customerPhone,
                     totalPrice: mergedTotalPrice,
                     discountAmount: mergedDiscount,
                     finalPrice: mergedFinalPrice,
                     note: mergedNote || existingActiveOrder.note,
+                    status: nextOrderStatus,
                     voucher_id: appliedVoucherId || existingActiveOrder.voucher_id,
-                    voucherCode: appliedVoucherCode || existingActiveOrder.voucherCode,
-                    pointsUsed: Number(existingActiveOrder.pointsUsed || 0) + pointsToUse
+                    voucherCode: appliedVoucherCode || existingActiveOrder.voucherCode
                 }, { transaction: t });
 
                 await RestaurantTable.update(
@@ -268,8 +264,11 @@ exports.createOrder = async (req, res, next) => {
                 });
 
                 return res.status(200).json({
-                    message: `Đã gộp món và đồng bộ khách hàng vào Đơn #${existingActiveOrder.id} đang phục vụ tại bàn (Không tạo đơn chồng)!`,
+                    message: isStaffCreated
+                        ? `Đã thêm Lượt gọi #${nextRound} vào Đơn #${existingActiveOrder.id} và chuyển thẳng xuống Bếp KDS!`
+                        : `Đã gửi Lượt gọi #${nextRound} vào Đơn #${existingActiveOrder.id} — đang chờ Lễ tân/Thu ngân xác nhận chuyển Bếp!`,
                     merged: true,
+                    roundNumber: nextRound,
                     data: updatedOrder
                 });
             }
@@ -278,16 +277,16 @@ exports.createOrder = async (req, res, next) => {
         const orderPayload = {
             table_id,
             user_id: user_id || null,
+            customerPhone: resolvedCustomerPhone || null,
             totalPrice,
             discountAmount,
             finalPrice,
             note,
-            status: 'PENDING',
+            status: initialOrderStatus,
             paymentStatus: 'UNPAID'
         };
         if (appliedVoucherId) orderPayload.voucher_id = appliedVoucherId;
         if (appliedVoucherCode) orderPayload.voucherCode = appliedVoucherCode;
-        if (pointsToUse > 0) orderPayload.pointsUsed = pointsToUse;
 
         const order = await Order.create(orderPayload, { transaction: t });
 
@@ -297,6 +296,8 @@ exports.createOrder = async (req, res, next) => {
             unitPrice: item.unitPrice,
             totalPrice: item.totalPrice,
             note: item.note,
+            roundNumber: 1,
+            status: initialItemStatus,
             order_id: order.id
         }));
         await OrderItem.bulkCreate(itemsWithOrderId, { transaction: t });
@@ -317,7 +318,9 @@ exports.createOrder = async (req, res, next) => {
         });
 
         res.status(201).json({
-            message: "Đặt món thành công",
+            message: isStaffCreated
+                ? "Đặt món thành công — đã đẩy xuống Bếp KDS!"
+                : "Đã gửi món thành công — đang chờ Lễ tân / Thu ngân kiểm tra và chuyển Bếp!",
             data: createdOrder
         });
 
@@ -419,6 +422,19 @@ exports.updateOrderStatus = async (req, res, next) => {
         }
 
         await order.update({ status: newStatus }, { transaction: t });
+        // Đồng bộ trạng thái OrderItem khi cập nhật trạng thái đơn tổng thể
+        if (newStatus === 'CONFIRMED') {
+            await OrderItem.update({ status: 'WAITING' }, { where: { order_id: order.id, status: 'PENDING_APPROVAL' }, transaction: t });
+        } else if (newStatus === 'PREPARING') {
+            await OrderItem.update({ status: 'COOKING' }, { where: { order_id: order.id, status: ['PENDING_APPROVAL', 'WAITING'] }, transaction: t });
+        } else if (newStatus === 'READY') {
+            await OrderItem.update({ status: 'DONE' }, { where: { order_id: order.id, status: ['PENDING_APPROVAL', 'WAITING', 'COOKING'] }, transaction: t });
+        } else if (newStatus === 'COMPLETED') {
+            await OrderItem.update({ status: 'SERVED' }, { where: { order_id: order.id, status: ['PENDING_APPROVAL', 'WAITING', 'COOKING', 'DONE'] }, transaction: t });
+        } else if (newStatus === 'CANCELLED') {
+            await OrderItem.update({ status: 'CANCELLED' }, { where: { order_id: order.id }, transaction: t });
+        }
+
         await t.commit();
 
         res.json({ message: "Cập nhật trạng thái thành công", data: order });
@@ -714,9 +730,15 @@ exports.payOrder = async (req, res, next) => {
     const t = await sequelize.transaction();
     try {
         const { id } = req.params;
-        const { paymentMethod, cashGiven } = req.body || {};
+        const { paymentMethod, cashGiven, voucherCode } = req.body || {};
 
-        const order = await Order.findByPk(id);
+        const order = await Order.findByPk(id, {
+            include: [
+                { model: OrderItem, as: 'OrderItems' },
+                { model: User, as: 'User' }
+            ],
+            transaction: t
+        });
 
         if (!order) {
             await t.rollback();
@@ -728,15 +750,73 @@ exports.payOrder = async (req, res, next) => {
             return res.status(400).json({ message: "Đơn hàng này đã được thanh toán trước đó" });
         }
 
-        if (!['READY', 'COMPLETED'].includes(order.status)) {
+        const activeItems = (order.OrderItems || []).filter(i => String(i.status || '').toUpperCase() !== 'CANCELLED');
+        const allItemsDoneOrServed = activeItems.length > 0 && activeItems.every(i => ['DONE', 'SERVED'].includes(String(i.status || '').toUpperCase()));
+        if (!['READY', 'COMPLETED'].includes(order.status) && !allItemsDoneOrServed) {
             await t.rollback();
-            return res.status(400).json({ message: "Đơn hàng phải ở trạng thái 'Chờ phục vụ' mới có thể thanh toán" });
+            return res.status(400).json({ message: "Đơn hàng còn món chưa hoàn thành chế biến, chưa thể thanh toán!" });
+        }
+
+        // Nếu Thu ngân áp thêm / đổi Mã Voucher ngay trong Modal Thanh toán -> xác thực & tính lại tổng tiền
+        let finalTotalPrice = Number(order.totalPrice || 0);
+        let finalDiscountAmount = Number(order.discountAmount || 0);
+        let finalVoucherId = order.voucher_id;
+        let finalVoucherCode = order.voucherCode;
+        let requiredAmount = Number(order.finalPrice ?? order.totalPrice ?? 0);
+
+        if (voucherCode !== undefined && String(voucherCode || '').trim() !== '') {
+            const cleanCode = String(voucherCode).trim().toUpperCase();
+            if (cleanCode !== String(order.voucherCode || '').toUpperCase()) {
+                const voucher = await Voucher.findOne({ where: { code: cleanCode, isActive: true }, transaction: t });
+                if (!voucher) {
+                    await t.rollback();
+                    return res.status(404).json({ message: `Mã giảm giá "${cleanCode}" không tồn tại hoặc đã ngưng hoạt động!` });
+                }
+                if (voucher.expiredAt && new Date(voucher.expiredAt) < new Date()) {
+                    await t.rollback();
+                    return res.status(400).json({ message: `Mã giảm giá "${cleanCode}" đã hết hạn!` });
+                }
+                if (voucher.usageLimit > 0 && voucher.usedCount >= voucher.usageLimit) {
+                    await t.rollback();
+                    return res.status(400).json({ message: `Mã giảm giá "${cleanCode}" đã hết lượt sử dụng!` });
+                }
+                const { getVoucherTierRule, isTierEligibleForVoucher, hasCustomerUsedVoucher, TIER_LABEL } = require('./operationsController');
+                const userTier = order.User?.tier || 'GUEST';
+                const tierRule = getVoucherTierRule(voucher);
+                if (!isTierEligibleForVoucher(userTier, tierRule.requiredTier)) {
+                    await t.rollback();
+                    return res.status(400).json({ message: `Mã "${cleanCode}" ${tierRule.tierNote.toLowerCase()}. Hạng khách: ${TIER_LABEL[userTier] || userTier}.` });
+                }
+                const alreadyUsed = await hasCustomerUsedVoucher(cleanCode, order.user_id, order.customerPhone || order.User?.phone, order.id, t);
+                if (alreadyUsed) {
+                    await t.rollback();
+                    return res.status(400).json({ message: `Tài khoản / SĐT này đã sử dụng mã "${cleanCode}" trước đó (giới hạn 1 lần/mã)!` });
+                }
+                if (finalTotalPrice < Number(voucher.minOrderValue || 0)) {
+                    await t.rollback();
+                    return res.status(400).json({ message: `Đơn tối thiểu ${Number(voucher.minOrderValue).toLocaleString('vi-VN')}đ để áp mã "${cleanCode}"!` });
+                }
+
+                const tierRates = { MEMBER: 0, SILVER: 0.03, GOLD: 0.05, VIP: 0.10 };
+                const tierDisc = order.User ? Math.round(finalTotalPrice * (tierRates[order.User.tier] || 0)) : 0;
+                let vDisc = 0;
+                if (voucher.discountType === 'PERCENT') {
+                    vDisc = Math.round((finalTotalPrice * Number(voucher.discountValue)) / 100);
+                    if (voucher.maxDiscount) vDisc = Math.min(vDisc, Number(voucher.maxDiscount));
+                } else {
+                    vDisc = Number(voucher.discountValue || 0);
+                }
+                finalDiscountAmount = tierDisc + vDisc;
+                requiredAmount = Math.max(0, finalTotalPrice - finalDiscountAmount);
+                finalVoucherId = voucher.id;
+                finalVoucherCode = voucher.code;
+                await voucher.update({ usedCount: Number(voucher.usedCount || 0) + 1 }, { transaction: t });
+            }
         }
 
         const method = String(paymentMethod || 'CASH').toUpperCase();
-        const requiredAmount = Number(order.finalPrice ?? order.totalPrice ?? 0);
 
-        // Kiểm tra tiền khách đưa khi thanh toán TIỀN MẶT (BUG-01 & BUG-02)
+        // Kiểm tra tiền khách đưa khi thanh toán TIỀN MẶT (chặn số âm & thiếu tiền)
         if (method === 'CASH') {
             if (cashGiven === undefined || cashGiven === null || String(cashGiven).trim() === '') {
                 await t.rollback();
@@ -748,7 +828,7 @@ exports.payOrder = async (req, res, next) => {
             if (!Number.isFinite(givenNum) || givenNum < 0) {
                 await t.rollback();
                 return res.status(400).json({
-                    message: "Số tiền khách đưa không hợp lệ! Vui lòng nhập số tiền lớn hơn hoặc bằng tổng hóa đơn."
+                    message: "Số tiền khách đưa không hợp lệ! Không được nhập số âm."
                 });
             }
             if (givenNum < requiredAmount) {
@@ -763,8 +843,18 @@ exports.payOrder = async (req, res, next) => {
         await order.update({
             paymentStatus: 'PAID',
             status: 'COMPLETED',
-            paymentMethod: method
+            paymentMethod: method,
+            discountAmount: finalDiscountAmount,
+            finalPrice: requiredAmount,
+            voucher_id: finalVoucherId,
+            voucherCode: finalVoucherCode
         }, { transaction: t });
+
+        // Đánh dấu mọi món chưa hủy là SERVED để dọn sạch khỏi màn hình Bếp KDS
+        await OrderItem.update(
+            { status: 'SERVED' },
+            { where: { order_id: order.id, status: ['WAITING', 'COOKING', 'DONE', 'PENDING_APPROVAL'] }, transaction: t }
+        );
 
         // Lưu thông tin thanh toán vào bảng payments
         const txnCode = `PAY-${order.id}-${Date.now()}`;
@@ -874,6 +964,141 @@ exports.getMyOrders = async (req, res, next) => {
         res.json(orders);
     } catch (error) {
         console.error("Get My Orders Error:", error);
+        next(error);
+    }
+};
+
+// Đồng bộ lại trạng thái tổng thể của Order dựa trên trạng thái từng OrderItem (lượt gọi)
+async function recalculateOrderStatusFromItems(orderId, transaction) {
+    const order = await Order.findByPk(orderId, {
+        include: [{ model: OrderItem, as: 'OrderItems' }],
+        transaction
+    });
+    if (!order || ['COMPLETED', 'CANCELLED'].includes(String(order.status).toUpperCase())) return order;
+
+    const activeItems = (order.OrderItems || []).filter(i => String(i.status || '').toUpperCase() !== 'CANCELLED');
+    if (activeItems.length === 0) return order;
+
+    const statuses = activeItems.map(i => String(i.status || 'WAITING').toUpperCase());
+    let nextStatus = order.status;
+    if (statuses.includes('COOKING')) {
+        nextStatus = 'PREPARING';
+    } else if (statuses.includes('WAITING')) {
+        nextStatus = 'CONFIRMED';
+    } else if (statuses.includes('PENDING_APPROVAL')) {
+        nextStatus = 'PENDING';
+    } else if (statuses.every(s => s === 'DONE' || s === 'SERVED')) {
+        nextStatus = 'READY';
+    }
+
+    if (nextStatus !== order.status) {
+        await order.update({ status: nextStatus }, { transaction });
+    }
+    return order;
+}
+
+// Lễ tân / Thu ngân kiểm tra đúng bàn & duyệt đơn khách tự gọi qua Web/QR -> chuyển Bếp KDS
+exports.approveOrderToKitchen = async (req, res, next) => {
+    const t = await sequelize.transaction();
+    try {
+        const { id } = req.params;
+        const order = await Order.findByPk(id, {
+            include: [{ model: OrderItem, as: 'OrderItems' }],
+            transaction: t
+        });
+        if (!order) {
+            await t.rollback();
+            return res.status(404).json({ message: 'Không tìm thấy đơn hàng' });
+        }
+
+        const pendingItems = (order.OrderItems || []).filter(i => String(i.status || '').toUpperCase() === 'PENDING_APPROVAL');
+        if (pendingItems.length > 0) {
+            await OrderItem.update(
+                { status: 'WAITING' },
+                { where: { order_id: order.id, status: 'PENDING_APPROVAL' }, transaction: t }
+            );
+        }
+
+        await recalculateOrderStatusFromItems(order.id, t);
+        await t.commit();
+        res.json({ message: `Đã xác nhận Đơn #${order.id} và đẩy ${pendingItems.length || order.OrderItems.length} món xuống màn hình Bếp KDS!` });
+    } catch (error) {
+        if (t) await t.rollback();
+        next(error);
+    }
+};
+
+// Bếp KDS cập nhật trạng thái theo TỪNG LƯỢT GỌI (roundNumber): WAITING -> COOKING -> DONE -> SERVED
+exports.updateRoundStatus = async (req, res, next) => {
+    const t = await sequelize.transaction();
+    try {
+        const { id, roundNumber } = req.params;
+        const targetStatus = String(req.body?.status || '').toUpperCase();
+        const allowed = ['WAITING', 'COOKING', 'DONE', 'SERVED'];
+        if (!allowed.includes(targetStatus)) {
+            await t.rollback();
+            return res.status(400).json({ message: `Trạng thái không hợp lệ. Chỉ chấp nhận: ${allowed.join(', ')}` });
+        }
+
+        const order = await Order.findByPk(id, { transaction: t });
+        if (!order) {
+            await t.rollback();
+            return res.status(404).json({ message: 'Không tìm thấy đơn hàng' });
+        }
+
+        const roundNum = Number(roundNumber || 1);
+        await OrderItem.update(
+            { status: targetStatus },
+            {
+                where: {
+                    order_id: order.id,
+                    roundNumber: roundNum,
+                    status: ['WAITING', 'COOKING', 'DONE', 'SERVED']
+                },
+                transaction: t
+            }
+        );
+
+        if (targetStatus === 'DONE') {
+            await deductIngredientsByOrder(order.id, t);
+        }
+
+        await recalculateOrderStatusFromItems(order.id, t);
+        await t.commit();
+        res.json({ message: `Đã cập nhật Lượt #${roundNum} của Đơn #${order.id} sang ${targetStatus}!` });
+    } catch (error) {
+        if (t) await t.rollback();
+        next(error);
+    }
+};
+
+// Bếp KDS cập nhật trạng thái theo TỪNG MÓN (order_items.id)
+exports.updateOrderItemStatus = async (req, res, next) => {
+    const t = await sequelize.transaction();
+    try {
+        const { id, itemId } = req.params;
+        const targetStatus = String(req.body?.status || '').toUpperCase();
+        const allowed = ['WAITING', 'COOKING', 'DONE', 'SERVED'];
+        if (!allowed.includes(targetStatus)) {
+            await t.rollback();
+            return res.status(400).json({ message: `Trạng thái món không hợp lệ.` });
+        }
+
+        const item = await OrderItem.findOne({ where: { id: itemId, order_id: id }, transaction: t });
+        if (!item) {
+            await t.rollback();
+            return res.status(404).json({ message: 'Không tìm thấy món trong đơn hàng' });
+        }
+
+        await item.update({ status: targetStatus }, { transaction: t });
+        if (targetStatus === 'DONE') {
+            await deductIngredientsByOrder(id, t);
+        }
+        await recalculateOrderStatusFromItems(id, t);
+        await t.commit();
+        res.json({ message: `Đã cập nhật trạng thái món sang ${targetStatus}!` });
+    } catch (error) {
+        if (t) await t.rollback();
         next(error);
     }
 };
