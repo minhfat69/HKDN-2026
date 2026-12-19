@@ -1,5 +1,19 @@
 const API_BASE_URL = (window.ADMIN_API_BASE_URL || localStorage.getItem('appdatmon_admin_api_base') || window.location.origin).replace(/\/$/, '');
 const TOKEN_KEY = 'appdatmon_admin_token';
+const USER_KEY = 'appdatmon_admin_user';
+const ALLOWED_ROLES = ['KITCHEN', 'STAFF', 'ADMIN'];
+
+const kitchenAuthToken = localStorage.getItem(TOKEN_KEY);
+let kitchenAuthUser = null;
+try { kitchenAuthUser = JSON.parse(localStorage.getItem(USER_KEY) || 'null'); } catch (e) { kitchenAuthUser = null; }
+const isKitchenAuthorized = Boolean(
+  kitchenAuthToken &&
+  kitchenAuthUser &&
+  ALLOWED_ROLES.includes(String(kitchenAuthUser.role || '').toUpperCase())
+);
+if (!isKitchenAuthorized) {
+  window.location.replace('./index.html');
+}
 
 let kitchenOrders = [];
 let state = {
@@ -18,6 +32,11 @@ function api(path, options = {}) {
   return fetch(`${API_BASE_URL}${path}`, { ...options, headers }).then(async res => {
     const raw = await res.text();
     const body = raw ? JSON.parse(raw) : null;
+    if (res.status === 401) {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(USER_KEY);
+      window.location.replace('./index.html');
+    }
     if (!res.ok) {
       const error = new Error(body?.message || body?.error || raw || 'Request failed');
       error.status = res.status;
@@ -469,15 +488,17 @@ async function bootstrap() {
   }
 }
 
-// Immediate launch
-bindActions();
+// Immediate launch (chỉ khởi chạy khi đã đăng nhập đúng vai trò KITCHEN/STAFF/ADMIN)
+if (isKitchenAuthorized) {
+  bindActions();
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', () => {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => {
+      bootstrap();
+    });
+  } else {
     bootstrap();
-  });
-} else {
-  bootstrap();
+  }
 }
 
 // ===== Báo hết món khẩn cấp =====
@@ -547,5 +568,7 @@ document.addEventListener('click', async event => {
 });
 
 document.querySelector('#soldout-search')?.addEventListener('input', renderSoldoutPanel);
-loadSoldoutPanel();
-setInterval(loadSoldoutPanel, 30000);
+if (isKitchenAuthorized) {
+  loadSoldoutPanel();
+  setInterval(loadSoldoutPanel, 30000);
+}

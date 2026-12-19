@@ -297,7 +297,6 @@ async function submitBooking(e) {
 
 async function loadReservations() {
     const token = localStorage.getItem(TOKEN_KEY);
-    const phoneVal = document.getElementById("phone")?.value?.trim() || "";
 
     try {
         if (token) {
@@ -307,17 +306,9 @@ async function loadReservations() {
             return;
         }
 
-        if (phoneVal.length >= 6) {
-            const all = await api("/api/reservations");
-            const matched = Array.isArray(all) ? all.filter(r => String(r.guestPhone || "").includes(phoneVal)) : [];
-            loadedReservationsCache = matched;
-            renderReservations(matched);
-            return;
-        }
-
         reservationList.innerHTML = `
             <div class="empty">
-                Nhập SĐT đặt bàn hoặc Đăng nhập để xem lịch sử đặt bàn của bạn.
+                Vui lòng <a href="login.html" style="color:#facc15; text-decoration:underline;">Đăng nhập</a> để xem và quản lý lịch sử đặt bàn của bạn.
             </div>
         `;
     } catch (error) {

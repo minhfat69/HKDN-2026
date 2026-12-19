@@ -1,5 +1,19 @@
 const API_BASE_URL = (window.ADMIN_API_BASE_URL || localStorage.getItem('appdatmon_admin_api_base') || window.location.origin).replace(/\/$/, '');
 const TOKEN_KEY = 'appdatmon_admin_token';
+const USER_KEY = 'appdatmon_admin_user';
+const ALLOWED_ROLES = ['STAFF', 'ADMIN'];
+
+const staffAuthToken = localStorage.getItem(TOKEN_KEY);
+let staffAuthUser = null;
+try { staffAuthUser = JSON.parse(localStorage.getItem(USER_KEY) || 'null'); } catch (e) { staffAuthUser = null; }
+const isStaffAuthorized = Boolean(
+  staffAuthToken &&
+  staffAuthUser &&
+  ALLOWED_ROLES.includes(String(staffAuthUser.role || '').toUpperCase())
+);
+if (!isStaffAuthorized) {
+  window.location.replace('./index.html');
+}
 
 let state = {
   orders: [],
@@ -39,6 +53,11 @@ function api(path, options = {}) {
   return fetch(`${API_BASE_URL}${path}`, { ...options, headers }).then(async res => {
     const raw = await res.text();
     const body = raw ? JSON.parse(raw) : null;
+    if (res.status === 401) {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(USER_KEY);
+      window.location.replace('./index.html');
+    }
     if (!res.ok) {
       const error = new Error(body?.message || body?.error || raw || 'Thao tác thất bại');
       error.status = res.status;
@@ -1857,19 +1876,20 @@ async function bootstrap() {
   }
 }
 
-// Initialize Event Delegation & Clock
-bindGlobalActions();
+// Initialize Event Delegation & Clock (chỉ khởi chạy khi đã xác thực đúng vai trò STAFF/ADMIN)
+if (isStaffAuthorized) {
+  bindGlobalActions();
 
-// Initial Data Bootstrap
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', () => {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => {
+      bootstrap();
+    });
+  } else {
     bootstrap();
-  });
-} else {
-  bootstrap();
-}
+  }
 
-// Auto polling refresh every 10 seconds
-setInterval(() => {
-  bootstrap();
-}, 10000);
+  // Auto polling refresh every 10 seconds
+  setInterval(() => {
+    bootstrap();
+  }, 10000);
+}

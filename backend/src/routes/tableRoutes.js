@@ -1,13 +1,19 @@
 const express = require('express');
 const router = express.Router();
 const tableController = require('../controllers/tableController');
+const { verifyToken, isAdmin, isHostOrStaffOrAdmin } = require('../middlewares/authMiddleware');
 
+// Public: danh sách bàn & xác thực mã QR tại bàn
 router.get('/', tableController.getAllTables);
-router.post('/', tableController.createTable);
-router.put('/:id', tableController.updateTable);
-router.delete('/:id', tableController.deleteTable);
 router.get('/qr/:qrCode', tableController.getTableByQRCode);
-router.post('/bulk', tableController.bulkCreateTables);
-router.put('/:id/status', tableController.updateTableStatus);
+
+// Chỉ Admin được tạo mới, tạo hàng loạt hoặc xóa bàn
+router.post('/', verifyToken, isAdmin, tableController.createTable);
+router.post('/bulk', verifyToken, isAdmin, tableController.bulkCreateTables);
+router.delete('/:id', verifyToken, isAdmin, tableController.deleteTable);
+
+// Lễ tân / Thu ngân / Admin được cập nhật thông tin & trạng thái bàn
+router.put('/:id', verifyToken, isHostOrStaffOrAdmin, tableController.updateTable);
+router.put('/:id/status', verifyToken, isHostOrStaffOrAdmin, tableController.updateTableStatus);
 
 module.exports = router;
