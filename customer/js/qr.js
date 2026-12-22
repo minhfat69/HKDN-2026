@@ -40,8 +40,8 @@ function extractQrCodeValue(rawText) {
 
 function openQrScanner(triggerEl) {
     if (!qrModal) {
-        // Nếu trang hiện tại không nhúng qrModal -> mở trang order.html để quét QR
-        window.location.href = "order.html";
+        // Nếu trang hiện tại không nhúng qrModal -> chuyển thẳng sang order.html#open-qr để bật khung quét ngay
+        window.location.href = "order.html#open-qr";
         return;
     }
 
@@ -51,6 +51,7 @@ function openQrScanner(triggerEl) {
 
     lastQrTrigger = triggerEl || document.activeElement;
     qrModal.classList.remove("hidden");
+    qrReaderElement?.classList.remove("qr-camera-error");
     qrProcessing = false;
 
     setQrStatus("Đang mở camera...", "loading");
@@ -68,6 +69,7 @@ function openQrScanner(triggerEl) {
 }
 
 window.openQrScanner = openQrScanner;
+window.closeQrScanner = closeQrScanner;
 
 async function closeQrScanner() {
     if (!qrModal) return;
@@ -96,12 +98,14 @@ async function startQrScanner() {
     if (!qrReaderElement || qrStarting || qrScanning) return;
 
     if (typeof Html5Qrcode === "undefined") {
+        qrReaderElement.classList.add("qr-camera-error");
         setQrStatus("Trình quét camera chưa sẵn sàng. Bạn có thể chọn ảnh mã QR hoặc nhập mã bàn bên dưới.", "error");
         return;
     }
 
     const isLocalhost = ["localhost", "127.0.0.1"].includes(window.location.hostname);
     if (!window.isSecureContext && !isLocalhost) {
+        qrReaderElement.classList.add("qr-camera-error");
         setQrStatus(
             "Trình duyệt điện thoại cần HTTPS để bật camera trực tiếp trong web. Hãy bấm 'Chụp / Chọn ảnh mã QR' bên dưới hoặc quét trực tiếp bằng Camera mặc định của điện thoại!",
             "info"
@@ -115,7 +119,7 @@ async function startQrScanner() {
             html5QrCode = new Html5Qrcode("qr-reader");
         }
 
-        const config = { fps: 10, qrbox: { width: 240, height: 240 }, aspectRatio: 1 };
+        const config = { fps: 10, qrbox: { width: 220, height: 220 }, aspectRatio: 1 };
 
         try {
             await html5QrCode.start({ facingMode: "environment" }, config, onQrSuccess, () => {});
@@ -129,9 +133,11 @@ async function startQrScanner() {
         }
 
         qrScanning = true;
+        qrReaderElement.classList.remove("qr-camera-error");
         setQrStatus("Đưa mã QR trên bàn vào khung để quét...", "info");
     } catch (error) {
         console.warn("QR Scanner Error:", error);
+        qrReaderElement.classList.add("qr-camera-error");
         setQrStatus("Không thể mở camera trực tiếp. Hãy dùng nút 'Chụp / Chọn ảnh mã QR' hoặc nhập mã bàn bên dưới.", "error");
     } finally {
         qrStarting = false;
@@ -229,14 +235,8 @@ async function stopQrScanner() {
 /*==================================================
                 EVENTS
 ==================================================*/
-
-document.addEventListener("click", (e) => {
-    const navTrigger = e.target.closest("#qrNavLink, #openQrBtn, #footerQrLink");
-    if (navTrigger) {
-        e.preventDefault();
-        openQrScanner(navTrigger);
-    }
-});
+// Sự kiện click #qrNavLink / #openQrBtn / #footerQrLink được ủy quyền tập trung trong app.js
+// để tránh gọi openQrScanner() 2 lần khi bấm 1 lần (MP-08).
 
 if (closeQrModal) {
     closeQrModal.addEventListener("click", closeQrScanner);
@@ -244,7 +244,9 @@ if (closeQrModal) {
 
 if (qrModal) {
     qrModal.addEventListener("click", (e) => {
-        if (e.target === qrModal) closeQrScanner();
+        if (e.target === qrModal || e.target.classList.contains("qr-modal-overlay")) {
+            closeQrScanner();
+        }
     });
 }
 

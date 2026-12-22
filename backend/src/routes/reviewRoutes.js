@@ -3,8 +3,8 @@ const router = express.Router();
 const reviewController = require('../controllers/reviewController');
 const { verifyToken, optionalVerifyToken, isAdmin, isStaffOrAdmin } = require('../middlewares/authMiddleware');
 
-// Lấy danh sách đánh giá
-router.get('/', reviewController.getAllReviews);
+// Lấy danh sách đánh giá (ẩn SĐT khách hàng ở luồng công khai; Admin/Staff xem được đầy đủ)
+router.get('/', optionalVerifyToken, reviewController.getAllReviews);
 
 // Gửi đánh giá mới (kiểm tra nội dung bắt buộc & giới hạn tần suất spam)
 router.post('/', optionalVerifyToken, reviewController.createReview);

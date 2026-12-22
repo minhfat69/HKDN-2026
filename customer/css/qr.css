@@ -220,28 +220,75 @@
 /*================ QR READER =================*/
 
 .qr-reader {
-
-    width:100%;
-
-    min-height:300px;
-
-    overflow:hidden;
-
-    border-radius:20px;
-
-    background:#fff;
-
-    padding:12px;
-
+    position: relative;
+    width: 100%;
+    min-height: 230px;
+    overflow: hidden;
+    border-radius: 20px;
+    background: radial-gradient(circle at center, #1e1e26 0%, #101015 100%);
+    border: 1.5px dashed rgba(214, 40, 40, 0.45);
+    padding: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #a1a1aa;
 }
 
+.qr-reader:empty::before {
+    content: "📷 Đang chuẩn bị khung quét mã QR...";
+    font-size: 13.5px;
+    font-weight: 500;
+    color: #9ca3af;
+    text-align: center;
+    padding: 16px;
+}
+
+.qr-reader.qr-camera-error:empty::before {
+    content: "📷 Camera chưa sẵn sàng — chọn ảnh QR hoặc nhập mã bàn bên dưới";
+    color: #fca5a5;
+}
 
 .qr-reader video {
+    width: 100% !important;
+    max-height: 300px;
+    object-fit: cover;
+    border-radius: 14px;
+    display: block;
+}
 
-    width:100% !important;
+.qr-reader img {
+    max-width: 100%;
+    max-height: 260px;
+    border-radius: 12px;
+}
 
-    border-radius:14px;
+#qr-reader__scan_region,
+#qr-reader__dashboard {
+    background: transparent !important;
+    border: none !important;
+    color: #e4e4e7 !important;
+}
 
+#qr-reader__scan_region img {
+    opacity: 0.75;
+}
+
+.qr-upload-wrap {
+    margin: 14px 0 4px;
+    display: flex;
+    justify-content: center;
+}
+
+.qr-upload-btn {
+    cursor: pointer;
+    font-size: 13px;
+    padding: 10px 16px;
+    border-radius: 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    justify-content: center;
 }
 
 

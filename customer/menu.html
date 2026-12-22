@@ -62,21 +62,43 @@
 
 <!-- QR SCANNER MODAL -->
 <div id="qrModal" class="qr-modal hidden" role="dialog" aria-modal="true" aria-labelledby="qrModalTitle">
-    <div class="qr-modal-box">
-        <button type="button" id="closeQrModal" class="qr-close" aria-label="Đóng khung quét QR">✕</button>
-        <h3 id="qrModalTitle"><i class="fa-solid fa-qrcode"></i> Quét mã QR tại bàn</h3>
-        <p class="qr-desc">Đưa camera vào mã QR đặt trên bàn ăn của bạn để mở thẳng giao diện gọi món cho đúng bàn.</p>
+    <div class="qr-modal-overlay"></div>
+    <div class="qr-modal-card">
+        <button type="button" id="closeQrModal" class="qr-close" aria-label="Đóng khung quét QR">
+            <i class="fa-solid fa-xmark"></i>
+        </button>
+
+        <div class="qr-icon">
+            <i class="fa-solid fa-qrcode"></i>
+        </div>
+
+        <h2 id="qrModalTitle">Quét mã QR tại bàn</h2>
+        <p>Đưa camera vào mã QR đặt trên bàn ăn của bạn để mở thẳng giao diện gọi món cho đúng bàn.</p>
+
         <div id="qr-reader" class="qr-reader"></div>
-        <div id="qr-status" class="qr-status">Đang khởi động camera...</div>
-        <div style="margin-top:10px; display:flex; justify-content:center;">
-            <label for="qrFileInput" class="btn btn-secondary" style="cursor:pointer; font-size:13px; padding:8px 14px;">
+
+        <div id="qr-status" class="qr-status">
+            <i class="fa-solid fa-camera"></i> Đang chờ quét mã QR...
+        </div>
+
+        <div class="qr-upload-wrap">
+            <label for="qrFileInput" class="btn btn-secondary qr-upload-btn">
                 <i class="fa-solid fa-image"></i> Chụp / Chọn ảnh mã QR từ điện thoại
             </label>
             <input type="file" id="qrFileInput" accept="image/*" capture="environment" style="display:none;">
         </div>
-        <div class="qr-manual">
-            <input type="text" id="qrLinkInput" placeholder="Hoặc dán link QR / nhập mã bàn (VD: TABLE_1)...">
-            <button type="button" id="qrLinkBtn" class="btn btn-primary">Mở bàn</button>
+
+        <div class="qr-divider"><span>HOẶC</span></div>
+
+        <div class="qr-link-form">
+            <label for="qrLinkInput">Nhập mã bàn hoặc dán link QR</label>
+            <div class="qr-input-group">
+                <input type="text" id="qrLinkInput" placeholder="VD: TABLE_1 hoặc dán link QR...">
+                <button type="button" id="qrLinkBtn" class="btn btn-primary" aria-label="Xác nhận mã bàn">
+                    <i class="fa-solid fa-arrow-right"></i>
+                </button>
+            </div>
+            <small>Ví dụ: TABLE_1, 1 hoặc https://.../order.html?qr=TABLE_1</small>
         </div>
     </div>
 </div>
