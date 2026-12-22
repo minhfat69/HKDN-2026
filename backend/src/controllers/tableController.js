@@ -196,6 +196,14 @@ exports.updateTable = async (req, res, next) => {
             status: status || table.status
         });
 
+        // Khi bàn chuyển sang Cần dọn (CLEANING) hoặc Trống (AVAILABLE) -> tự động hoàn thành lịch đặt bàn CHECKED_IN để khóa quyền gọi món từ xa
+        if (['CLEANING', 'AVAILABLE'].includes(String(status || '').toUpperCase())) {
+            await Reservation.update(
+                { status: 'COMPLETED' },
+                { where: { table_id: table.id, status: 'CHECKED_IN' } }
+            ).catch(() => {});
+        }
+
         res.json({ message: 'Cập nhật bàn thành công', table });
     } catch (error) {
         next(error);
@@ -237,6 +245,15 @@ exports.updateTableStatus = async (req, res, next) => {
         }
 
         await table.update({ status });
+
+        // Khi bàn chuyển sang Cần dọn (CLEANING) hoặc Trống (AVAILABLE) -> tự động hoàn thành lịch đặt bàn CHECKED_IN để khóa gọi món từ xa
+        if (['CLEANING', 'AVAILABLE'].includes(String(status || '').toUpperCase())) {
+            await Reservation.update(
+                { status: 'COMPLETED' },
+                { where: { table_id: table.id, status: 'CHECKED_IN' } }
+            ).catch(() => {});
+        }
+
         res.json({ message: "Cập nhật trạng thái bàn thành công", id: table.id, status });
     } catch (error) {
         next(error);

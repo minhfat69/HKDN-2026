@@ -1,18 +1,45 @@
 const API_BASE_URL = (window.ADMIN_API_BASE_URL || localStorage.getItem('appdatmon_admin_api_base') || window.location.origin).replace(/\/$/, '');
 const TOKEN_KEY = 'appdatmon_admin_token';
+const USER_KEY = 'appdatmon_admin_user';
+const ALLOWED_ROLES = ['STAFF', 'ADMIN'];
+
+const staffAuthToken = localStorage.getItem(TOKEN_KEY);
+let staffAuthUser = null;
+try { staffAuthUser = JSON.parse(localStorage.getItem(USER_KEY) || 'null'); } catch (e) { staffAuthUser = null; }
+const isStaffAuthorized = Boolean(
+  staffAuthToken &&
+  staffAuthUser &&
+  ALLOWED_ROLES.includes(String(staffAuthUser.role || '').toUpperCase())
+);
+if (!isStaffAuthorized) {
+  window.location.replace('./index.html');
+}
 
 let state = {
   orders: [],
   tables: [],
   users: [],
   reservations: [],
+  cashierNotifications: [],
+  vouchers: [],
   orderFilter: 'ALL',
   reservationFilter: 'ALL',
   userSearchQuery: '',
   checkoutOrderId: null,
+  checkoutOrderObj: null,
+  checkoutSubtotal: 0,
+  checkoutTierDiscount: 0,
+  checkoutVoucherDiscount: 0,
+  checkoutVoucherCode: '',
   checkoutAmount: 0,
   paymentTab: 'cash'
 };
+
+function notifyStaff(type, title, msg) {
+  if (typeof window.uiToast === 'function') {
+    window.uiToast(type, title, msg, 3500);
+  }
+}
 
 // Generic API Client with Auth Header Integration
 function api(path, options = {}) {
@@ -26,6 +53,11 @@ function api(path, options = {}) {
   return fetch(`${API_BASE_URL}${path}`, { ...options, headers }).then(async res => {
     const raw = await res.text();
     const body = raw ? JSON.parse(raw) : null;
+    if (res.status === 401) {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(USER_KEY);
+      window.location.replace('./index.html');
+    }
     if (!res.ok) {
       const error = new Error(body?.message || body?.error || raw || 'Thao tác thất bại');
       error.status = res.status;
@@ -388,7 +420,7 @@ function renderTablesGrid(tables) {
     if (st === 'CLEANING') stepIdx = 3;
 
     const qrCodeString = table.qrCode || `TABLE_${table.tableNumber}`;
-    const targetUrl = `${baseUrl}/customer/menu.html?qr=${encodeURIComponent(qrCodeString)}&table=${table.tableNumber}&tableId=${table.id}`;
+    const targetUrl = `${baseUrl}/customer/order.html?qr=${encodeURIComponent(qrCodeString)}&table=${table.tableNumber}&tableId=${table.id}`;
     const qrImageSrc = `https://api.qrserver.com/v1/create-qr-code/?size=350x350&data=${encodeURIComponent(targetUrl)}`;
 
     const orderItems = activeOrder?.OrderItems || [];
@@ -866,6 +898,7 @@ function renderMetrics(orders, tables, reservations) {
   const cleaning = tList.filter(t => String(t.calculatedStatus || t.status).toUpperCase() === 'CLEANING').length;
   const paidCount = oList.filter(o => String(o.paymentStatus).toUpperCase() === 'PAID').length;
 
+  if (document.querySelector('#metric-new')) document.querySelector('#metric-new').textContent = formatNumber(pending);
   if (document.querySelector('#metric-pending')) document.querySelector('#metric-pending').textContent = formatNumber(pending);
   if (document.querySelector('#metric-empty')) document.querySelector('#metric-empty').textContent = formatNumber(empty);
   if (document.querySelector('#metric-booked')) document.querySelector('#metric-booked').textContent = formatNumber(booked);
@@ -874,29 +907,254 @@ function renderMetrics(orders, tables, reservations) {
   if (document.querySelector('#metric-pay')) document.querySelector('#metric-pay').textContent = formatNumber(paidCount);
 }
 
+// Render Thông báo riêng cho bộ phận Thu ngân (Món đã nấu xong READY & Khách yêu cầu thanh toán)
+function renderCashierAlerts() {
+  const container = document.querySelector('#cashier-alert-strip');
+  if (!container) return;
+
+  const readyUnpaid = (state.orders || []).filter(o =>
+    String(o.status).toUpperCase() === 'READY' && String(o.paymentStatus).toUpperCase() !== 'PAID'
+  );
+  // Các đơn khách tự gọi qua Web/QR đang có món ở trạng thái PENDING_APPROVAL cần duyệt chuyển Bếp
+  const pendingApprovalOrders = (state.orders || []).filter(o =>
+    String(o.status).toUpperCase() !== 'CANCELLED' &&
+    String(o.paymentStatus).toUpperCase() !== 'PAID' &&
+    (o.OrderItems || []).some(i => String(i.status || '').toUpperCase() === 'PENDING_APPROVAL')
+  );
+  const payNotis = Array.isArray(state.cashierNotifications) ? state.cashierNotifications : [];
+
+  if (readyUnpaid.length === 0 && payNotis.length === 0 && pendingApprovalOrders.length === 0) {
+    container.innerHTML = '';
+    return;
+  }
+
+  let html = '';
+
+  pendingApprovalOrders.forEach(o => {
+    const tInfo = getOrderTableInfo(o, state.tables);
+    const pendingItems = (o.OrderItems || []).filter(i => String(i.status || '').toUpperCase() === 'PENDING_APPROVAL');
+    const itemsText = pendingItems.map(i => `${i.Product?.name || ('Món #' + i.product_id)} (x${i.quantity})`).join(', ');
+    html += `
+      <div style="background:linear-gradient(90deg,#eff6ff,#dbeafe); border:1px solid #93c5fd; border-radius:14px; padding:0.85rem 1.15rem; display:flex; justify-content:space-between; align-items:center; gap:0.85rem; flex-wrap:wrap;">
+        <div style="display:flex; align-items:center; gap:0.75rem; flex:1; min-width:260px;">
+          <span style="background:#2563eb; color:#fff; width:36px; height:36px; border-radius:10px; display:grid; place-items:center; flex-shrink:0;"><i class="fa-solid fa-clipboard-check"></i></span>
+          <div>
+            <strong style="color:#1e3a8a; font-size:0.9rem; display:block;">📋 Khách tự gọi món QR — Đơn #${o.id} (${escapeHtml(tInfo.label)}) chờ duyệt chuyển Bếp!</strong>
+            <div style="font-size:0.82rem; color:#1d4ed8;">Món chờ duyệt: <strong>${escapeHtml(itemsText)}</strong></div>
+          </div>
+        </div>
+        <div style="display:flex; gap:0.45rem;">
+          <button type="button" class="btn btn-primary btn-small" data-action="approve-order-kitchen" data-id="${o.id}" style="background:#2563eb; font-weight:800;">
+            <i class="fa-solid fa-paper-plane"></i> Xác nhận chuyển Bếp
+          </button>
+          <button type="button" class="btn btn-danger btn-small" data-action="cancel-order" data-id="${o.id}" style="font-weight:700;">Hủy</button>
+        </div>
+      </div>
+    `;
+  });
+
+  payNotis.forEach(n => {
+    html += `
+      <div style="background:linear-gradient(90deg,#fef2f2,#fee2e2); border:1px solid #fca5a5; border-radius:14px; padding:0.85rem 1.15rem; display:flex; justify-content:space-between; align-items:center; gap:0.85rem; flex-wrap:wrap;">
+        <div style="display:flex; align-items:center; gap:0.75rem; flex:1; min-width:260px;">
+          <span style="background:#dc2626; color:#fff; width:36px; height:36px; border-radius:10px; display:grid; place-items:center; flex-shrink:0;"><i class="fa-solid fa-bell-concierge"></i></span>
+          <div>
+            <strong style="color:#991b1b; font-size:0.9rem; display:block;">${escapeHtml(n.title)}</strong>
+            <div style="font-size:0.82rem; color:#b91c1c;">${escapeHtml(n.content)}</div>
+          </div>
+        </div>
+        <button type="button" class="btn btn-secondary btn-small" data-action="dismiss-cashier-noti" data-id="${n.id}" style="font-weight:700;">
+          <i class="fa-solid fa-check"></i> Đã tiếp nhận
+        </button>
+      </div>
+    `;
+  });
+
+  readyUnpaid.forEach(o => {
+    const tInfo = getOrderTableInfo(o, state.tables);
+    const amount = o.finalPrice ?? o.totalPrice ?? 0;
+    const itemsCount = (o.OrderItems || []).reduce((s, i) => s + (i.quantity || 1), 0);
+    const customerName = o.User?.fullName || 'Khách tại bàn';
+    html += `
+      <div style="background:linear-gradient(90deg,#fefce8,#fef9c3); border:1px solid #fde047; border-radius:14px; padding:0.85rem 1.15rem; display:flex; justify-content:space-between; align-items:center; gap:0.85rem; flex-wrap:wrap;">
+        <div style="display:flex; align-items:center; gap:0.75rem; flex:1; min-width:260px;">
+          <span style="background:#ca8a04; color:#fff; width:36px; height:36px; border-radius:10px; display:grid; place-items:center; flex-shrink:0;"><i class="fa-solid fa-cash-register"></i></span>
+          <div>
+            <strong style="color:#854d0e; font-size:0.9rem; display:block;">🔔 Bếp đã làm xong Đơn #${o.id} (${escapeHtml(tInfo.label)}) — Sẵn sàng thu tiền!</strong>
+            <div style="font-size:0.82rem; color:#a16207;">Tổng cần thu: <strong>${formatCurrency(amount)}</strong> • ${itemsCount} món • Khách: ${escapeHtml(customerName)}</div>
+          </div>
+        </div>
+        <button type="button" class="btn btn-primary btn-small" data-action="open-checkout-modal" data-id="${o.id}" data-table="${tInfo.tableNumber || ''}" data-customer="${escapeHtml(customerName)}" data-amount="${amount}" data-items="${itemsCount}" data-status="${o.status}" style="background:#16a34a; font-weight:800;">
+          <i class="fa-solid fa-wallet"></i> Thu tiền ngay
+        </button>
+      </div>
+    `;
+  });
+
+  container.innerHTML = html;
+}
+
+function updateCashPaymentButtonState() {
+  const input = document.querySelector('#cash-given-input');
+  const changeEl = document.querySelector('#cash-change-text');
+  const confirmBtn = document.querySelector('#btn-confirm-cash-paid');
+  if (!input || !changeEl || !confirmBtn) return;
+
+  const raw = String(input.value || '').trim();
+  const needed = Number(state.checkoutAmount || 0);
+  if (raw === '') {
+    changeEl.textContent = 'Nhập tiền khách đưa...';
+    changeEl.style.color = '#64748b';
+    confirmBtn.disabled = true;
+    return;
+  }
+  const given = Number(raw);
+  if (!Number.isFinite(given) || given < 0) {
+    changeEl.textContent = 'Không được nhập số âm!';
+    changeEl.style.color = '#dc2626';
+    confirmBtn.disabled = true;
+    return;
+  }
+  if (given < needed) {
+    const shortage = Math.max(0, needed - given);
+    changeEl.textContent = `Còn thiếu ${formatCurrency(shortage)}`;
+    changeEl.style.color = '#dc2626';
+    confirmBtn.disabled = true;
+  } else {
+    changeEl.textContent = formatCurrency(given - needed);
+    changeEl.style.color = '#15803d';
+    confirmBtn.disabled = false;
+  }
+}
+
+function syncPaymentModalPricingUI() {
+  const order = state.checkoutOrderObj;
+  const userTier = String(order?.User?.tier || 'GUEST').toUpperCase();
+  const tierRateLabel = { SILVER: '-3%', GOLD: '-5%', VIP: '-10%' }[userTier] || '0%';
+  if (document.querySelector('#payment-modal-subtotal')) {
+    document.querySelector('#payment-modal-subtotal').textContent = formatCurrency(state.checkoutSubtotal);
+  }
+  if (document.querySelector('#payment-modal-tier-label')) {
+    document.querySelector('#payment-modal-tier-label').textContent = order?.User
+      ? `Ưu đãi hạng ${userTier} (${tierRateLabel}):`
+      : 'Ưu đãi hạng thành viên (Khách vãng lai):';
+  }
+  if (document.querySelector('#payment-modal-tier-disc')) {
+    document.querySelector('#payment-modal-tier-disc').textContent = `-${formatCurrency(state.checkoutTierDiscount)}`;
+  }
+  if (document.querySelector('#payment-modal-voucher-disc')) {
+    document.querySelector('#payment-modal-voucher-disc').textContent = `-${formatCurrency(state.checkoutVoucherDiscount)}`;
+  }
+  if (document.querySelector('#payment-modal-amount')) {
+    document.querySelector('#payment-modal-amount').textContent = formatCurrency(state.checkoutAmount);
+  }
+  updateCashPaymentButtonState();
+}
+
+async function applyPaymentModalVoucher(codeRaw) {
+  const feedback = document.querySelector('#payment-voucher-feedback');
+  const cleanCode = String(codeRaw || '').trim().toUpperCase();
+  const order = state.checkoutOrderObj;
+  if (!order) return;
+
+  if (!cleanCode) {
+    state.checkoutVoucherCode = '';
+    state.checkoutVoucherDiscount = 0;
+    state.checkoutAmount = Math.max(0, state.checkoutSubtotal - state.checkoutTierDiscount);
+    if (feedback) { feedback.textContent = 'Đã bỏ áp mã Voucher.'; feedback.style.color = '#64748b'; }
+    syncPaymentModalPricingUI();
+    return;
+  }
+
+  try {
+    const res = await api('/api/ops/discount/preview', {
+      method: 'POST',
+      body: JSON.stringify({
+        subtotal: state.checkoutSubtotal,
+        voucherCode: cleanCode,
+        user_id: order.user_id || undefined,
+        phone: order.customerPhone || order.User?.phone || undefined,
+        orderId: order.id
+      })
+    });
+    state.checkoutVoucherCode = cleanCode;
+    state.checkoutTierDiscount = Number(res.tierDiscount || 0);
+    state.checkoutVoucherDiscount = Number(res.voucherDiscount || 0);
+    state.checkoutAmount = Number(res.finalPrice ?? Math.max(0, state.checkoutSubtotal - state.checkoutTierDiscount - state.checkoutVoucherDiscount));
+    if (feedback) {
+      feedback.textContent = `✅ Đã áp dụng ${cleanCode}: giảm ${formatCurrency(state.checkoutVoucherDiscount)}`;
+      feedback.style.color = '#15803d';
+    }
+    syncPaymentModalPricingUI();
+  } catch (err) {
+    state.checkoutVoucherCode = '';
+    state.checkoutVoucherDiscount = 0;
+    state.checkoutAmount = Math.max(0, state.checkoutSubtotal - state.checkoutTierDiscount);
+    if (feedback) {
+      feedback.textContent = `❌ ${err.message || 'Mã Voucher không hợp lệ'}`;
+      feedback.style.color = '#dc2626';
+    }
+    syncPaymentModalPricingUI();
+  }
+}
+
 // Open Staff Payment Checkout Modal
 function openCheckoutModal(orderId, tableNumber, customerName, amount, itemsCount, status) {
-  const st = String(status || '').toUpperCase();
-  if (st && st !== 'READY' && st !== 'COMPLETED') {
-    alert(`⚠️ Đơn hàng #${orderId} chưa hoàn thành chế biến! (Trạng thái hiện tại: ${st}).\nVui lòng chờ Bếp nấu xong và đổi trạng thái sang SẴN SÀNG (READY) trước khi thanh toán.`);
+  const orderObj = (state.orders || []).find(o => String(o.id) === String(orderId)) || null;
+  const activeItems = (orderObj?.OrderItems || []).filter(i => String(i.status || '').toUpperCase() !== 'CANCELLED');
+  const allItemsDone = activeItems.length > 0 && activeItems.every(i => ['DONE', 'SERVED'].includes(String(i.status || '').toUpperCase()));
+  const st = String(status || orderObj?.status || '').toUpperCase();
+  if (st && st !== 'READY' && st !== 'COMPLETED' && !allItemsDone) {
+    notifyStaff('warning', 'Chưa thể thanh toán', `Đơn hàng #${orderId} còn món chưa nấu xong (Trạng thái: ${st}). Vui lòng chờ Bếp báo Hoàn thành!`);
     return;
   }
 
   state.checkoutOrderId = orderId;
-  state.checkoutAmount = Number(amount || 0);
+  state.checkoutOrderObj = orderObj;
+
+  const subtotal = Number(orderObj?.totalPrice ?? amount ?? 0);
+  const tierRates = { MEMBER: 0, SILVER: 0.03, GOLD: 0.05, VIP: 0.10 };
+  const userTier = String(orderObj?.User?.tier || 'GUEST').toUpperCase();
+  const tierDisc = orderObj?.User ? Math.round(subtotal * (tierRates[userTier] || 0)) : 0;
+  const existingTotalDisc = Number(orderObj?.discountAmount || 0);
+  const existingVoucherDisc = Math.max(0, existingTotalDisc - tierDisc);
+
+  state.checkoutSubtotal = subtotal;
+  state.checkoutTierDiscount = tierDisc;
+  state.checkoutVoucherDiscount = existingVoucherDisc;
+  state.checkoutVoucherCode = orderObj?.voucherCode || '';
+  state.checkoutAmount = Number(orderObj?.finalPrice ?? Math.max(0, subtotal - existingTotalDisc));
 
   if (document.querySelector('#payment-modal-title')) document.querySelector('#payment-modal-title').textContent = `💳 Thanh toán Đơn hàng #${orderId}`;
-  if (document.querySelector('#payment-modal-sub')) document.querySelector('#payment-modal-sub').textContent = `Vị trí: Bàn #${tableNumber} • Khách hàng: ${customerName}`;
-  if (document.querySelector('#payment-modal-amount')) document.querySelector('#payment-modal-amount').textContent = formatCurrency(amount);
-  if (document.querySelector('#payment-modal-items-count')) document.querySelector('#payment-modal-items-count').textContent = `${itemsCount || 0} món ăn trong đơn hàng`;
+  if (document.querySelector('#payment-modal-sub')) document.querySelector('#payment-modal-sub').textContent = `Vị trí: ${tableNumber ? 'Bàn #' + tableNumber : 'Mang đi'} • Khách hàng: ${customerName}`;
+  if (document.querySelector('#payment-modal-items-count')) document.querySelector('#payment-modal-items-count').textContent = `${itemsCount || activeItems.length} món`;
+
+  const vSelect = document.querySelector('#payment-voucher-select');
+  const vInput = document.querySelector('#payment-voucher-input');
+  const vFeedback = document.querySelector('#payment-voucher-feedback');
+  if (vSelect) {
+    const activeVouchers = (state.vouchers || []).filter(v => v.isActive !== false);
+    vSelect.innerHTML = `<option value="">-- Chọn mã Voucher (${activeVouchers.length} mã) --</option>` + activeVouchers.map(v => {
+      const discText = v.discountType === 'PERCENT' ? `${v.discountValue}%` : formatCurrency(v.discountValue);
+      return `<option value="${escapeHtml(v.code)}" ${state.checkoutVoucherCode === v.code ? 'selected' : ''}>🎟️ ${escapeHtml(v.code)} (-${discText} • Hạng: ${escapeHtml(v.minTier || v.requiredTier || 'ALL')})</option>`;
+    }).join('');
+  }
+  if (vInput) vInput.value = state.checkoutVoucherCode || '';
+  if (vFeedback) {
+    vFeedback.textContent = state.checkoutVoucherCode
+      ? `✅ Đơn đang áp dụng mã ${state.checkoutVoucherCode}`
+      : 'Chọn hoặc nhập mã Voucher nếu khách có mã ưu đãi.';
+    vFeedback.style.color = state.checkoutVoucherCode ? '#15803d' : '#64748b';
+  }
 
   if (document.querySelector('#cash-given-input')) document.querySelector('#cash-given-input').value = '';
-  if (document.querySelector('#cash-change-text')) document.querySelector('#cash-change-text').textContent = '0 ₫';
+  syncPaymentModalPricingUI();
 
   // Default to Cash tab
   switchPaymentTab('cash');
 
   if (document.querySelector('#staff-payment-modal')) document.querySelector('#staff-payment-modal').classList.remove('hidden');
+  setTimeout(() => document.querySelector('#cash-given-input')?.focus(), 80);
 }
 
 function switchPaymentTab(tab) {
@@ -969,10 +1227,25 @@ function bindGlobalActions() {
     // Logout Action Button
     const logoutBtn = event.target.closest('[data-action="logout"], .admin-logout-button');
     if (logoutBtn) {
-      if (confirm('Bạn chắc chắn muốn đăng xuất khỏi hệ thống nhân viên?')) {
+      const ok = await window.uiConfirm('Bạn chắc chắn muốn đăng xuất khỏi hệ thống nhân viên?', { title: 'Đăng xuất', danger: true, confirmText: 'Đăng xuất' });
+      if (ok) {
         localStorage.removeItem(TOKEN_KEY);
         localStorage.removeItem('appdatmon_admin_user');
         window.location.href = 'index.html';
+      }
+      return;
+    }
+
+    // Approve Customer QR Order -> Push to Kitchen KDS
+    const approveKitchenBtn = event.target.closest('[data-action="approve-order-kitchen"]');
+    if (approveKitchenBtn) {
+      const id = approveKitchenBtn.dataset.id;
+      try {
+        const res = await api(`/api/orders/${id}/approve-to-kitchen`, { method: 'PUT' });
+        notifyStaff('success', 'Đã chuyển xuống Bếp', res.message || `Đơn #${id} đã được đẩy xuống Bếp KDS!`);
+        await bootstrap();
+      } catch (err) {
+        notifyStaff('danger', 'Lỗi duyệt đơn', err.message || 'Không thể duyệt đơn chuyển Bếp');
       }
       return;
     }
@@ -982,14 +1255,11 @@ function bindGlobalActions() {
     if (confirmOrderBtn) {
       const id = confirmOrderBtn.dataset.id;
       try {
-        await api(`/api/orders/${id}/status`, {
-          method: 'PUT',
-          body: JSON.stringify({ status: 'CONFIRMED' })
-        });
-        alert(`✅ Đã xác nhận Đơn hàng #${id}! Đơn đã được chuyển qua Bếp chế biến.`);
+        await api(`/api/orders/${id}/approve-to-kitchen`, { method: 'PUT' });
+        notifyStaff('success', 'Đã xác nhận đơn', `Đơn hàng #${id} đã được kiểm tra đúng bàn và chuyển qua Bếp chế biến.`);
         await bootstrap();
       } catch (err) {
-        alert(err.message || 'Không thể xác nhận đơn hàng');
+        notifyStaff('danger', 'Lỗi xác nhận đơn', err.message || 'Không thể xác nhận đơn hàng');
       }
       return;
     }
@@ -998,16 +1268,17 @@ function bindGlobalActions() {
     const cancelOrderBtn = event.target.closest('[data-action="cancel-order"]');
     if (cancelOrderBtn) {
       const id = cancelOrderBtn.dataset.id;
-      if (confirm(`Bạn chắc chắn muốn HỦY bỏ Đơn hàng #${id}?`)) {
+      const ok = await window.uiConfirm(`Bạn chắc chắn muốn HỦY bỏ Đơn hàng #${id}?`, { title: 'Xác nhận hủy đơn', danger: true, confirmText: 'Hủy đơn' });
+      if (ok) {
         try {
           await api(`/api/orders/${id}/status`, {
             method: 'PUT',
             body: JSON.stringify({ status: 'CANCELLED' })
           });
-          alert(`❌ Đã hủy bỏ Đơn hàng #${id}.`);
+          notifyStaff('warning', 'Đã hủy đơn', `Đơn hàng #${id} đã được hủy bỏ.`);
           await bootstrap();
         } catch (err) {
-          alert(err.message || 'Không thể hủy đơn hàng');
+          notifyStaff('danger', 'Lỗi hủy đơn', err.message || 'Không thể hủy đơn hàng');
         }
       }
       return;
@@ -1044,15 +1315,37 @@ function bindGlobalActions() {
       return;
     }
 
-    // Open Checkout Modal
+    // Dismiss Cashier Payment Request Notification
+    const dismissNotiBtn = event.target.closest('[data-action="dismiss-cashier-noti"]');
+    if (dismissNotiBtn) {
+      const nid = dismissNotiBtn.dataset.id;
+      try {
+        await api(`/api/notifications/${nid}/read`, { method: 'PUT' });
+        await bootstrap();
+      } catch (err) {
+        notifyStaff('danger', 'Lỗi thông báo', err.message || 'Không thể đánh dấu thông báo');
+      }
+      return;
+    }
+
+    // Apply Voucher inside Payment Modal
+    if (event.target.closest('#btn-apply-payment-voucher')) {
+      const code = document.querySelector('#payment-voucher-input')?.value || '';
+      await applyPaymentModalVoucher(code);
+      return;
+    }
+
+    // Open Checkout Modal (mở ngay tại chỗ, không điều hướng trang khác)
     const checkoutBtn = event.target.closest('[data-action="open-checkout-modal"]');
     if (checkoutBtn) {
+      event.preventDefault();
       const id = checkoutBtn.dataset.id;
       const tableNumber = checkoutBtn.dataset.table;
       const customerName = checkoutBtn.dataset.customer;
       const amount = checkoutBtn.dataset.amount;
       const itemsCount = checkoutBtn.dataset.items;
-      openCheckoutModal(id, tableNumber, customerName, amount, itemsCount);
+      const status = checkoutBtn.dataset.status || '';
+      openCheckoutModal(id, tableNumber, customerName, amount, itemsCount, status);
       return;
     }
 
@@ -1074,21 +1367,21 @@ function bindGlobalActions() {
       const needed = Number(state.checkoutAmount || 0);
 
       if (rawVal === '') {
-        alert('Vui lòng nhập số tiền khách đưa trước khi xác nhận thanh toán tiền mặt!');
+        notifyStaff('warning', 'Chưa nhập tiền', 'Vui lòng nhập số tiền khách đưa trước khi xác nhận thanh toán tiền mặt!');
         if (cashInput) cashInput.focus();
         return;
       }
 
       const given = Number(rawVal);
       if (!Number.isFinite(given) || given < 0) {
-        alert('Số tiền khách đưa không hợp lệ!');
+        notifyStaff('danger', 'Số tiền không hợp lệ', 'Không được nhập số âm cho tiền khách đưa!');
         if (cashInput) cashInput.focus();
         return;
       }
 
       if (given < needed) {
         const shortage = needed - given;
-        alert(`Khách chưa đưa đủ tiền! Tổng đơn ${formatCurrency(needed)}, khách đưa ${formatCurrency(given)} (còn thiếu ${formatCurrency(shortage)}).`);
+        notifyStaff('warning', 'Khách chưa đưa đủ tiền', `Tổng đơn ${formatCurrency(needed)}, khách đưa ${formatCurrency(given)} (còn thiếu ${formatCurrency(shortage)}).`);
         if (cashInput) cashInput.focus();
         return;
       }
@@ -1096,13 +1389,17 @@ function bindGlobalActions() {
       try {
         await api(`/api/orders/${state.checkoutOrderId}/pay`, {
           method: 'PUT',
-          body: JSON.stringify({ paymentMethod: 'CASH', cashGiven: given })
+          body: JSON.stringify({
+            paymentMethod: 'CASH',
+            cashGiven: given,
+            voucherCode: state.checkoutVoucherCode || undefined
+          })
         });
         if (document.querySelector('#staff-payment-modal')) document.querySelector('#staff-payment-modal').classList.add('hidden');
-        alert(`Đã thanh toán TIỀN MẶT thành công cho Đơn hàng #${state.checkoutOrderId}! Tiền thừa trả khách: ${formatCurrency(given - needed)}`);
+        notifyStaff('success', 'Thanh toán tiền mặt thành công', `Đơn #${state.checkoutOrderId} đã thu tiền. Tiền thừa trả khách: ${formatCurrency(given - needed)}`);
         await bootstrap();
       } catch (err) {
-        alert(err.message || 'Không thể xác nhận thanh toán tiền mặt');
+        notifyStaff('danger', 'Lỗi thanh toán', err.message || 'Không thể xác nhận thanh toán tiền mặt');
       }
       return;
     }
@@ -1113,13 +1410,16 @@ function bindGlobalActions() {
       try {
         await api(`/api/orders/${state.checkoutOrderId}/pay`, {
           method: 'PUT',
-          body: JSON.stringify({ paymentMethod: 'BANK_TRANSFER' })
+          body: JSON.stringify({
+            paymentMethod: 'BANK_TRANSFER',
+            voucherCode: state.checkoutVoucherCode || undefined
+          })
         });
         if (document.querySelector('#staff-payment-modal')) document.querySelector('#staff-payment-modal').classList.add('hidden');
-        alert(`Đã xác nhận thanh toán CHUYỂN KHOẢN thành công cho Đơn hàng #${state.checkoutOrderId}!`);
+        notifyStaff('success', 'Thanh toán chuyển khoản thành công', `Đơn hàng #${state.checkoutOrderId} đã hoàn tất!`);
         await bootstrap();
       } catch (err) {
-        alert(err.message || 'Không thể xác nhận thanh toán chuyển khoản');
+        notifyStaff('danger', 'Lỗi chuyển khoản', err.message || 'Không thể xác nhận thanh toán chuyển khoản');
       }
       return;
     }
@@ -1129,13 +1429,13 @@ function bindGlobalActions() {
       if (!state.checkoutOrderId) return;
       try {
         const statusRes = await api(`/api/payos/check-status/${state.checkoutOrderId}`);
-        alert(`Trạng thái PayOS: ${statusRes.status || 'Chưa nhận thanh toán'}`);
+        notifyStaff(statusRes.status === 'PAID' ? 'success' : 'info', 'Trạng thái PayOS', `Kết quả: ${statusRes.status || 'Chưa nhận thanh toán'}`);
         if (statusRes.status === 'PAID') {
           if (document.querySelector('#staff-payment-modal')) document.querySelector('#staff-payment-modal').classList.add('hidden');
           await bootstrap();
         }
       } catch (err) {
-        alert('Chưa nhận được giao dịch từ PayOS: ' + err.message);
+        notifyStaff('warning', 'Chưa nhận được PayOS', err.message || 'Chưa có giao dịch');
       }
       return;
     }
@@ -1219,12 +1519,12 @@ function bindGlobalActions() {
       if (url) {
         if (navigator?.clipboard?.writeText) {
           navigator.clipboard.writeText(url).then(() => {
-            alert('Đã sao chép liên kết gọi món bàn!');
+            notifyStaff('success', 'Đã sao chép', 'Đã sao chép liên kết gọi món bàn!');
           }).catch(() => {
-            prompt('Sao chép liên kết gọi món bàn:', url);
+            window.uiPrompt('Sao chép liên kết gọi món bàn:', url, { title: 'Liên kết gọi món' });
           });
         } else {
-          prompt('Sao chép liên kết gọi món bàn:', url);
+          window.uiPrompt('Sao chép liên kết gọi món bàn:', url, { title: 'Liên kết gọi món' });
         }
       }
       return;
@@ -1236,10 +1536,10 @@ function bindGlobalActions() {
       const resId = confirmResBtn.dataset.id;
       try {
         await api(`/api/reservations/${resId}/confirm`, { method: 'PUT' });
-        alert(`Đã xác nhận thành công đơn đặt bàn #${resId}!`);
+        notifyStaff('success', 'Đã duyệt đặt bàn', `Đã xác nhận thành công đơn đặt bàn #${resId}!`);
         await bootstrap();
       } catch (err) {
-        alert(err.message || 'Không thể xác nhận đặt bàn');
+        notifyStaff('danger', 'Lỗi duyệt đặt bàn', err.message || 'Không thể xác nhận đặt bàn');
       }
       return;
     }
@@ -1248,17 +1548,12 @@ function bindGlobalActions() {
     const checkinBtn = event.target.closest('[data-action="checkin-reservation"]');
     if (checkinBtn) {
       const resId = checkinBtn.dataset.id;
-      const selEl = document.querySelector(`select[data-staff-res-table="${resId}"]`);
-      const chosenTableId = selEl?.value ? Number(selEl.value) : null;
       try {
-        await api(`/api/reservations/${resId}/check-in`, {
-          method: 'PUT',
-          body: JSON.stringify({ force: true, table_id: chosenTableId })
-        });
-        alert(`Đã Check-in nhận bàn thành công cho lịch đặt bàn #${resId}!`);
+        await api(`/api/reservations/${resId}/check-in`, { method: 'PUT' });
+        notifyStaff('success', 'Nhận bàn thành công', `Đã Check-in nhận bàn cho lịch đặt bàn #${resId}!`);
         await bootstrap();
       } catch (err) {
-        alert(err.message || 'Không thể Check-in đặt bàn');
+        notifyStaff('danger', 'Lỗi nhận bàn', err.message || 'Không thể Check-in đặt bàn');
       }
       return;
     }
@@ -1267,13 +1562,14 @@ function bindGlobalActions() {
     const cancelResBtn = event.target.closest('[data-action="cancel-reservation"]');
     if (cancelResBtn) {
       const resId = cancelResBtn.dataset.id;
-      if (confirm(`Bạn có chắc chắn muốn HỦY lịch đặt bàn #${resId}?`)) {
+      const ok = await window.uiConfirm(`Bạn có chắc chắn muốn HỦY lịch đặt bàn #${resId}?`, { title: 'Hủy đặt bàn', danger: true, confirmText: 'Hủy lịch' });
+      if (ok) {
         try {
           await api(`/api/reservations/${resId}/cancel`, { method: 'PUT' });
-          alert(`Đã hủy lịch đặt bàn #${resId}!`);
+          notifyStaff('warning', 'Đã hủy đặt bàn', `Đã hủy lịch đặt bàn #${resId}!`);
           await bootstrap();
         } catch (err) {
-          alert(err.message || 'Không thể hủy đặt bàn');
+          notifyStaff('danger', 'Lỗi hủy đặt bàn', err.message || 'Không thể hủy đặt bàn');
         }
       }
       return;
@@ -1337,16 +1633,17 @@ function bindGlobalActions() {
       const userInState = state.users.find(u => String(u.id) === String(userId));
       const currentPoints = userInState ? Number(userInState.points || 0) : 0;
 
-      if (isNaN(value) || value <= 0) {
-        alert('Vui lòng nhập số điểm hợp lệ lớn hơn 0');
+      if (isNaN(value) || value <= 0 || value > 100000000) {
+        notifyStaff('warning', 'Điểm không hợp lệ', 'Vui lòng nhập số điểm nguyên hợp lệ từ 1 đến 100.000.000!');
         return;
       }
 
       let newPoints = currentPoints;
       if (type === 'add') {
-        newPoints = currentPoints + value;
+        newPoints = Math.min(100000000, currentPoints + value);
       } else if (type === 'deduct') {
-        newPoints = Math.max(0, currentPoints - value);
+        notifyStaff('warning', 'Quy định tích điểm', 'Điểm tích lũy chỉ cộng dồn để xét thăng hạng và không bị trừ.');
+        return;
       }
 
       try {
@@ -1358,10 +1655,10 @@ function bindGlobalActions() {
         renderVipUsers(state.users);
         const modal = document.querySelector('#staff-adjust-points-modal');
         if (modal) modal.classList.add('hidden');
-        alert(`Đã ${type === 'add' ? `cộng +${formatNumber(value)}` : `trừ ${formatNumber(value)}`} điểm thành công! Tổng điểm mới: ${formatNumber(newPoints)} p`);
+        notifyStaff('success', 'Đã cộng điểm thành công', `Đã cộng +${formatNumber(value)} điểm! Tổng điểm mới: ${formatNumber(newPoints)} p`);
         await bootstrap();
       } catch (err) {
-        alert(err.message || 'Không thể điều chỉnh điểm');
+        notifyStaff('danger', 'Lỗi điều chỉnh điểm', err.message || 'Không thể điều chỉnh điểm');
       }
     });
   }
@@ -1431,6 +1728,14 @@ function bindGlobalActions() {
 
   // Change Order Status Select
   document.addEventListener('change', async event => {
+    if (event.target.matches('#payment-voucher-select')) {
+      const code = event.target.value;
+      const vInput = document.querySelector('#payment-voucher-input');
+      if (vInput) vInput.value = code;
+      await applyPaymentModalVoucher(code);
+      return;
+    }
+
     const select = event.target.closest('[data-action="change-order-status"]');
     if (select) {
       const orderId = select.dataset.id;
@@ -1442,7 +1747,7 @@ function bindGlobalActions() {
         });
         await bootstrap();
       } catch (err) {
-        alert(err.message || 'Không thể cập nhật trạng thái đơn');
+        notifyStaff('danger', 'Lỗi cập nhật đơn', err.message || 'Không thể cập nhật trạng thái đơn');
       }
       return;
     }
@@ -1459,7 +1764,7 @@ function bindGlobalActions() {
         });
         await bootstrap();
       } catch (err) {
-        alert(err.message || 'Không thể cập nhật trạng thái bàn');
+        notifyStaff('danger', 'Lỗi cập nhật bàn', err.message || 'Không thể cập nhật trạng thái bàn');
       }
       return;
     }
@@ -1515,6 +1820,17 @@ function bindGlobalActions() {
     });
   }
 
+  const cashInput = document.querySelector('#cash-given-input');
+  if (cashInput) {
+    cashInput.addEventListener('keydown', e => {
+      if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+    });
+    cashInput.addEventListener('input', () => {
+      if (Number(cashInput.value) < 0) cashInput.value = '0';
+      updateCashPaymentButtonState();
+    });
+  }
+
   // Refresh CTA Button
   const refreshBtn = document.querySelector('#btn-refresh-staff');
   if (refreshBtn) {
@@ -1533,18 +1849,23 @@ function bindGlobalActions() {
 // Bootstrap Data Sync with Backend APIs
 async function bootstrap() {
   try {
-    const [orders, tables, users, reservations] = await Promise.all([
+    const [orders, tables, users, reservations, cashierNotis, vouchers] = await Promise.all([
       api('/api/orders').catch(() => []),
       api('/api/tables').catch(() => []),
       api('/api/users').catch(() => []),
-      api('/api/reservations').catch(() => [])
+      api('/api/reservations').catch(() => []),
+      api('/api/notifications/role/STAFF').catch(() => []),
+      api('/api/ops/vouchers').catch(() => [])
     ]);
 
     state.orders = Array.isArray(orders) ? orders : [];
     state.tables = Array.isArray(tables) ? tables : [];
     state.users = Array.isArray(users) ? users : [];
     state.reservations = Array.isArray(reservations) ? reservations : [];
+    state.cashierNotifications = Array.isArray(cashierNotis) ? cashierNotis : [];
+    state.vouchers = Array.isArray(vouchers) ? vouchers : [];
 
+    renderCashierAlerts();
     renderMetrics(state.orders, state.tables, state.reservations);
     renderOrdersGrid(state.orders);
     renderTablesGrid(state.tables);
@@ -1555,19 +1876,20 @@ async function bootstrap() {
   }
 }
 
-// Initialize Event Delegation & Clock
-bindGlobalActions();
+// Initialize Event Delegation & Clock (chỉ khởi chạy khi đã xác thực đúng vai trò STAFF/ADMIN)
+if (isStaffAuthorized) {
+  bindGlobalActions();
 
-// Initial Data Bootstrap
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', () => {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => {
+      bootstrap();
+    });
+  } else {
     bootstrap();
-  });
-} else {
-  bootstrap();
-}
+  }
 
-// Auto polling refresh every 10 seconds
-setInterval(() => {
-  bootstrap();
-}, 10000);
+  // Auto polling refresh every 10 seconds
+  setInterval(() => {
+    bootstrap();
+  }, 10000);
+}

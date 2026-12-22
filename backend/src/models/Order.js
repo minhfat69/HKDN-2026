@@ -9,6 +9,7 @@ module.exports = (sequelize) => {
         },
         deliveryAddress: { type: DataTypes.TEXT, allowNull: true },
         recipientPhone: { type: DataTypes.STRING(20), allowNull: true },
+        customerPhone: { type: DataTypes.STRING(20), allowNull: true },
         voucher_id: { type: DataTypes.BIGINT, allowNull: true },
         voucherCode: { type: DataTypes.STRING(50), allowNull: true },
         totalPrice: { type: DataTypes.DECIMAL(10, 2), allowNull: false },

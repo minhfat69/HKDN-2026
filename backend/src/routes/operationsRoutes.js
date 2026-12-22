@@ -1,26 +1,39 @@
 const express = require('express');
 const router = express.Router();
 const operationsController = require('../controllers/operationsController');
-const { optionalVerifyToken } = require('../middlewares/authMiddleware');
+const {
+    verifyToken,
+    optionalVerifyToken,
+    isAdmin,
+    isStaffOrAdmin,
+    isHostOrStaffOrAdmin,
+    isKitchenOrStaffOrAdmin
+} = require('../middlewares/authMiddleware');
 
-router.get('/members/search', operationsController.searchMembers);
+// Khách hàng & nhân viên tra cứu thành viên theo SĐT chính xác, xem voucher khả dụng & xem trước giảm giá
 router.get('/members/lookup', operationsController.lookupMemberByPhone);
 router.post('/discount/preview', operationsController.previewDiscount);
 router.get('/vouchers', operationsController.getAllVouchers);
-router.post('/vouchers', operationsController.createVoucher);
-
 router.post('/delivery/order', optionalVerifyToken, operationsController.createDeliveryOrder);
 
-router.post('/orders/:id/void-waste', optionalVerifyToken, operationsController.voidOrWasteOrder);
-router.get('/shifts/current', operationsController.getCurrentShift);
-router.get('/shifts/logs', operationsController.getShiftLogs);
-router.post('/shifts/open', optionalVerifyToken, operationsController.openShift);
-router.post('/shifts/close', optionalVerifyToken, operationsController.closeShift);
+// Tìm kiếm danh sách thành viên (chỉ Lễ tân / Thu ngân / Admin — tránh lộ danh bạ khách hàng)
+router.get('/members/search', verifyToken, isHostOrStaffOrAdmin, operationsController.searchMembers);
 
-router.get('/inventory', operationsController.getInventory);
-router.post('/inventory/import-barcode', operationsController.importStockByBarcode);
-router.get('/recipes', operationsController.getRecipes);
-router.post('/recipes', operationsController.saveRecipe);
-router.get('/analytics/pnl', operationsController.getPnLAndForecast);
+// Quản lý Voucher: chỉ Admin được tạo mã giảm giá
+router.post('/vouchers', verifyToken, isAdmin, operationsController.createVoucher);
+
+// Nghiệp vụ Thu ngân (Void/Waste & Mở/Đóng Ca)
+router.post('/orders/:id/void-waste', verifyToken, isStaffOrAdmin, operationsController.voidOrWasteOrder);
+router.get('/shifts/current', verifyToken, isStaffOrAdmin, operationsController.getCurrentShift);
+router.get('/shifts/logs', verifyToken, isStaffOrAdmin, operationsController.getShiftLogs);
+router.post('/shifts/open', verifyToken, isStaffOrAdmin, operationsController.openShift);
+router.post('/shifts/close', verifyToken, isStaffOrAdmin, operationsController.closeShift);
+
+// Kho FEFO, Công thức định lượng (Recipe) & Báo cáo P&L
+router.get('/inventory', verifyToken, isKitchenOrStaffOrAdmin, operationsController.getInventory);
+router.post('/inventory/import-barcode', verifyToken, isAdmin, operationsController.importStockByBarcode);
+router.get('/recipes', verifyToken, isKitchenOrStaffOrAdmin, operationsController.getRecipes);
+router.post('/recipes', verifyToken, isAdmin, operationsController.saveRecipe);
+router.get('/analytics/pnl', verifyToken, isAdmin, operationsController.getPnLAndForecast);
 
 module.exports = router;

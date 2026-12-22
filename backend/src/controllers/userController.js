@@ -144,8 +144,20 @@ const updateUser = async (req, res) => {
             return res.status(400).json({ message: "Bạn không thể tự khóa tài khoản của chính mình" });
         }
 
+        // Chặn lỗi tràn số nguyên 32-bit (2.147.483.647) khi chỉnh sửa điểm thưởng
+        const MAX_SAFE_POINTS = 100000000;
+        if (req.body.points !== undefined && req.body.points !== '') {
+            const parsedPts = Number(req.body.points);
+            if (!Number.isFinite(parsedPts) || !Number.isInteger(parsedPts) || parsedPts < 0 || parsedPts > MAX_SAFE_POINTS) {
+                return res.status(400).json({
+                    message: `Điểm thưởng không hợp lệ! Vui lòng nhập số nguyên từ 0 đến ${MAX_SAFE_POINTS.toLocaleString('vi-VN')} điểm.`
+                });
+            }
+        }
+
         // BUG-USR-01 Defense: DTO Sanitization & Mass Assignment Prevention
         const updateData = {};
+        const effectiveRole = String(req.body.role || user.role || 'CUSTOMER').toUpperCase();
 
         if (currentUserRole === 'ADMIN') {
             if (req.body.fullName !== undefined) updateData.fullName = req.body.fullName;
@@ -153,21 +165,31 @@ const updateUser = async (req, res) => {
             if (req.body.phone !== undefined) updateData.phone = req.body.phone;
             if (req.body.username !== undefined) updateData.username = req.body.username;
             if (req.body.avatar !== undefined) updateData.avatar = req.body.avatar;
-            if (req.body.points !== undefined) updateData.points = Number(req.body.points);
             if (req.body.role !== undefined) updateData.role = req.body.role;
             if (req.body.status !== undefined) updateData.status = req.body.status;
-            if (req.body.tier !== undefined && req.body.tier !== '') updateData.tier = req.body.tier;
             if (req.body.pinCode !== undefined) updateData.pinCode = req.body.pinCode;
+            // Chỉ lưu điểm thưởng & hạng thẻ cho vai trò CUSTOMER
+            if (effectiveRole === 'CUSTOMER') {
+                if (req.body.points !== undefined && req.body.points !== '') updateData.points = Number(req.body.points);
+                if (req.body.tier !== undefined && req.body.tier !== '') updateData.tier = req.body.tier;
+            }
+            // Chỉ đổi mật khẩu khi Admin chủ động nhập mật khẩu mới; bỏ trống thì giữ nguyên mật khẩu cũ
+            if (req.body.password !== undefined && String(req.body.password).trim() !== '') {
+                const salt = await bcrypt.genSalt(10);
+                updateData.password = await bcrypt.hash(String(req.body.password).trim(), salt);
+            }
         } else {
             // Non-admin roles (e.g. STAFF) can ONLY update points, fullName, phone, avatar
-            if (req.body.points !== undefined) updateData.points = Number(req.body.points);
+            if (effectiveRole === 'CUSTOMER' && req.body.points !== undefined && req.body.points !== '') {
+                updateData.points = Number(req.body.points);
+            }
             if (req.body.fullName !== undefined) updateData.fullName = req.body.fullName;
             if (req.body.phone !== undefined) updateData.phone = req.body.phone;
             if (req.body.avatar !== undefined) updateData.avatar = req.body.avatar;
         }
 
-        // Tự động xét thăng hạng nếu điểm được cập nhật đạt ngưỡng hạng cao hơn
-        if (updateData.points !== undefined && !req.body.tier) {
+        // Tự động xét thăng hạng nếu điểm được cập nhật đạt ngưỡng hạng cao hơn (không bao giờ tuột hạng)
+        if (effectiveRole === 'CUSTOMER' && updateData.points !== undefined && !req.body.tier) {
             const { computeLoyaltyStatus } = require('./pointController');
             const loyalty = computeLoyaltyStatus(updateData.points, user.totalSpent || 0);
             updateData.tier = loyalty.tier;

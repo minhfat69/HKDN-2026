@@ -88,5 +88,7 @@ const allowRoles = (roles, label) => (req, res, next) => {
 
 // HOST (lễ tân) / STAFF / ADMIN: điều phối sảnh, hàng chờ
 exports.isHostOrStaffOrAdmin = allowRoles(['ADMIN', 'STAFF', 'HOST'], 'Host, Staff or Admin');
-// KITCHEN / STAFF / ADMIN: báo hết món
+// KITCHEN / STAFF / ADMIN: bếp & báo hết món
 exports.isKitchenOrStaffOrAdmin = allowRoles(['ADMIN', 'STAFF', 'KITCHEN'], 'Kitchen, Staff or Admin');
+// Tất cả nhân sự nội bộ (ADMIN / STAFF / HOST / KITCHEN) — chặn khách vãng lai & CUSTOMER
+exports.isAnyStaff = allowRoles(['ADMIN', 'STAFF', 'HOST', 'KITCHEN'], 'Internal Staff');

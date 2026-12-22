@@ -67,8 +67,17 @@ function escapeReviewHtml(str) {
         .replace(/'/g, "&#039;");
 }
 
+function maskPhoneText(str) {
+    return String(str ?? "").replace(/(?:\+84|0)\d{6,10}/g, (match) => {
+        const normalized = match.startsWith("+84") ? `0${match.slice(3)}` : match;
+        if (normalized.length < 6) return match;
+        return `${normalized.slice(0, 2)}xx${normalized.slice(-3)}`;
+    });
+}
+
 function renderReview(review) {
-    const reviewerName = review.user?.fullName || review.phone || "Khách hàng";
+    const rawReviewer = review.user?.fullName || review.phone || "Khách hàng";
+    const reviewerName = maskPhoneText(rawReviewer);
     const createdDate = review.created_at || review.createdAt
         ? new Date(review.created_at || review.createdAt).toLocaleDateString("vi-VN")
         : "";
@@ -123,7 +132,9 @@ if (reviewForm) {
 
         let phone = user?.phone || null;
         if (!user) {
-            phone = prompt("Nhập tên hoặc SĐT của bạn (để trống nếu muốn ẩn danh):", "Khách hàng") || "Khách vãng lai";
+            const guestInput = document.getElementById("reviewGuestName")?.value?.trim() || "";
+            const cleanedGuest = guestInput.replace(/[\s.-]/g, "");
+            phone = /^(0|\+84)[0-9]{8,10}$/.test(cleanedGuest) ? cleanedGuest : null;
         }
 
         const body = {

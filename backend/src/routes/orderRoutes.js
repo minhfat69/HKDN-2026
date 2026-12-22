@@ -1,20 +1,43 @@
 const express = require('express');
 const router = express.Router();
 const orderController = require('../controllers/orderController');
-const { verifyToken, optionalVerifyToken } = require('../middlewares/authMiddleware');
+const {
+    verifyToken,
+    optionalVerifyToken,
+    isAdmin,
+    isStaffOrAdmin,
+    isHostOrStaffOrAdmin,
+    isKitchenOrStaffOrAdmin,
+    isAnyStaff
+} = require('../middlewares/authMiddleware');
 
+// Khách hàng đã đăng nhập xem lịch sử đơn của chính mình
 router.get('/my-orders', verifyToken, orderController.getMyOrders);
 
-router.get('/', orderController.getAllOrders);
-router.post('/', optionalVerifyToken, orderController.createOrder);
-router.get('/:id', orderController.getOrderById);
-router.put('/:id/status', orderController.updateOrderStatus);
-router.put('/:id/items/:itemId/cancel', orderController.cancelOrderItemFromKitchen);
-router.post('/:id/items/:itemId/cancel', orderController.cancelOrderItemFromKitchen);
-router.delete('/:id', orderController.deleteOrder);
-
+// Khách tại bàn (QR) xem tiến độ món đang phục vụ tại bàn mình & gửi yêu cầu thanh toán
 router.get('/table/:tableId', orderController.getCurrentOrderByTable);
-router.put('/table/:tableId/pay-all', orderController.payAllOrdersByTable);
-router.put('/:id/pay', orderController.payOrder);
+router.post('/', optionalVerifyToken, orderController.createOrder);
+router.post('/:id/request-payment', optionalVerifyToken, orderController.requestPayment);
+
+// Thu ngân / Admin thanh toán hóa đơn
+router.put('/table/:tableId/pay-all', verifyToken, isStaffOrAdmin, orderController.payAllOrdersByTable);
+router.put('/:id/pay', verifyToken, isStaffOrAdmin, orderController.payOrder);
+
+// Nhân sự nội bộ xem danh sách & chi tiết đơn hàng
+router.get('/', verifyToken, isAnyStaff, orderController.getAllOrders);
+router.get('/:id', verifyToken, isAnyStaff, orderController.getOrderById);
+
+// Lễ tân / Thu ngân / Admin duyệt đơn khách tự gọi QR chuyển xuống Bếp
+router.put('/:id/approve-to-kitchen', verifyToken, isHostOrStaffOrAdmin, orderController.approveOrderToKitchen);
+
+// Bếp / Thu ngân / Admin cập nhật trạng thái chế biến theo đơn, lượt gọi, từng món hoặc báo hết hủy món
+router.put('/:id/status', verifyToken, isKitchenOrStaffOrAdmin, orderController.updateOrderStatus);
+router.put('/:id/rounds/:roundNumber/status', verifyToken, isKitchenOrStaffOrAdmin, orderController.updateRoundStatus);
+router.put('/:id/items/:itemId/status', verifyToken, isKitchenOrStaffOrAdmin, orderController.updateOrderItemStatus);
+router.put('/:id/items/:itemId/cancel', verifyToken, isKitchenOrStaffOrAdmin, orderController.cancelOrderItemFromKitchen);
+router.post('/:id/items/:itemId/cancel', verifyToken, isKitchenOrStaffOrAdmin, orderController.cancelOrderItemFromKitchen);
+
+// Chỉ Admin được phép xóa cứng đơn hàng
+router.delete('/:id', verifyToken, isAdmin, orderController.deleteOrder);
 
 module.exports = router;

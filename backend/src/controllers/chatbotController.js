@@ -10,18 +10,18 @@ const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GE
 const RESTAURANT_INFO = `
 - Tên nhà hàng: FutureSuShi (Nhà hàng Nhật Bản hiện đại)
 - Giờ mở cửa: 09:00 - 22:00 tất cả các ngày trong tuần
-- Địa chỉ: TP. Hồ Chí Minh
-- Hotline: 0901 234 567 | Email: futuresushi@gmail.com
+- Địa chỉ: 128 Lê Lợi, Phường Bến Thành, Quận 1, TP. Hồ Chí Minh
+- Hotline: 0909 999 999 | Email: support@futuresushi.vn
 - Hướng dẫn ĐẶT BÀN TRỰC TUYẾN (4 bước đơn giản):
   + Bước 1: Bấm mục "Đặt bàn" trên thanh menu (hoặc vào trang booking.html).
-  + Bước 2: Điền Họ và tên, Số điện thoại (hệ thống tự nhận diện Thành viên tích điểm nếu đã đăng ký), chọn Số lượng khách (1–10+ người), Ngày và Giờ đến.
-  + Bước 3: Thêm ghi chú nếu cần (VD: sinh nhật, ngồi gần cửa sổ) rồi bấm "Đặt bàn ngay".
-  + Bước 4: Hoàn tất! Đặt bàn hoàn toàn miễn phí và nhà hàng giữ bàn tối đa 30 phút kể từ giờ hẹn; bạn có thể hủy trước giờ dùng bữa trong mục Lịch sử đặt bàn.
-- Hướng dẫn GỌI MÓN QR TẠI BÀN & GIAO HÀNG:
-  + Bước 1: Bấm "Quét QR" để quét mã trên bàn (hoặc vào mục "Thực đơn").
-  + Bước 2: Chọn chế độ "Ăn tại bàn (QR)" hoặc "Giao tận nơi", sau đó thêm món vào giỏ hàng.
-  + Bước 3: Chọn mã giảm giá (Voucher) đủ điều kiện đơn tối thiểu nếu có, nhập ghi chú món ăn.
-  + Bước 4: Bấm "Đặt món" — đơn sẽ gửi thẳng xuống Bếp và bạn có thể theo dõi trạng thái trực tiếp ngay trên màn hình.
+  + Bước 2: Điền Họ và tên, Số điện thoại (hệ thống tự nhận diện Thành viên tích điểm nếu đã đăng ký), chọn Số lượng khách, Ngày & Giờ đến và chọn Bàn còn trống mong muốn.
+  + Bước 3: Thêm ghi chú nếu cần (VD: sinh nhật, gần cửa sổ) rồi bấm "Đặt bàn ngay". Nếu bàn chọn bị trùng giờ, hệ thống sẽ báo ngay và gợi ý các bàn trống khác để bạn tự chọn lại.
+  + Bước 4: Hoàn tất! Đặt bàn hoàn toàn miễn phí và nhà hàng giữ bàn trong vòng 30 phút tính từ giờ hẹn đến dùng bữa bạn đã chọn; bạn có thể hủy kèm lý do trong Lịch sử đặt bàn (nếu sát giờ dưới 30 phút, gọi Hotline 0909 999 999 để được hỗ trợ).
+- Hướng dẫn GỌI MÓN QR TẠI BÀN:
+  + Bước 1: Đến bàn đã đặt hoặc bàn Lễ tân sắp xếp, dùng điện thoại quét mã QR trên bàn (mở thẳng trang order.html gắn đúng số bàn).
+  + Bước 2: Chọn món ăn, áp dụng mã giảm giá (Voucher) hoặc đổi điểm thành viên nếu có.
+  + Bước 3: Bấm "Gửi đơn xuống Bếp" — đơn chuyển thẳng xuống Bếp và bạn có thể theo dõi tiến độ chế biến ngay trên điện thoại.
+  + Bước 4: Dùng bữa xong, bấm "Gọi nhân viên thanh toán" để Thu ngân hỗ trợ thanh toán nhanh chóng. (Nếu không quét được QR, nhân viên Lễ tân/Phục vụ sẽ hỗ trợ gọi món hộ ngay tại bàn.)
 - Chính sách THÀNH VIÊN & THANH TOÁN:
   + Thanh toán: Tiền mặt, Chuyển khoản ngân hàng, hoặc quét QR PayOS.
   + Thành viên đăng nhập được tự động tích điểm (+1% giá trị hóa đơn) và ưu đãi hạng thẻ: Bạc (-3%), Vàng (-5%), VIP (-10%). Có thể dùng điểm trừ trực tiếp vào hóa đơn (1 điểm = 1đ).

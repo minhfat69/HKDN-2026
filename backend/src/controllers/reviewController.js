@@ -1,13 +1,25 @@
 const { Review, User } = require('../models');
 const { Op } = require('sequelize');
 
+// Che số điện thoại khách hàng để bảo mật thông tin (VD: 0912345678 -> 09xx678)
+function maskPhoneNumber(raw) {
+    if (raw === null || raw === undefined) return raw;
+    return String(raw).replace(/(?:\+84|0)\d{6,10}/g, (match) => {
+        const normalized = match.startsWith('+84') ? `0${match.slice(3)}` : match;
+        if (normalized.length < 6) return match;
+        return `${normalized.slice(0, 2)}xx${normalized.slice(-3)}`;
+    });
+}
+
 exports.getAllReviews = async (req, res, next) => {
     try {
         const { page = 1, limit = 10, date, includeHidden } = req.query;
         const offset = (page - 1) * limit;
+        const callerRole = String(req.user?.role || '').toUpperCase();
+        const isInternalStaff = ['ADMIN', 'STAFF', 'HOST'].includes(callerRole);
 
         const whereClause = {};
-        if (includeHidden !== 'true') {
+        if (!(isInternalStaff && includeHidden === 'true')) {
             whereClause[Op.or] = [
                 { status: 'VISIBLE' },
                 { status: null }
@@ -37,11 +49,26 @@ exports.getAllReviews = async (req, res, next) => {
             order: [['created_at', 'DESC']]
         });
 
+        const safeReviews = rows.map(row => {
+            const plain = typeof row.get === 'function' ? row.get({ plain: true }) : { ...row };
+            if (!isInternalStaff) {
+                if (plain.phone) plain.phone = maskPhoneNumber(plain.phone);
+                if (plain.user) {
+                    plain.user = {
+                        ...plain.user,
+                        fullName: plain.user.fullName ? maskPhoneNumber(plain.user.fullName) : plain.user.fullName,
+                        phone: plain.user.phone ? maskPhoneNumber(plain.user.phone) : plain.user.phone
+                    };
+                }
+            }
+            return plain;
+        });
+
         res.json({
             totalItems: count,
             totalPages: Math.ceil(count / limit),
             currentPage: parseInt(page),
-            reviews: rows
+            reviews: safeReviews
         });
     } catch (error) {
         next(error);

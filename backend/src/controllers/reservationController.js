@@ -1,12 +1,85 @@
-const { Reservation, RestaurantTable, User, sequelize } = require('../models');
+const { Reservation, RestaurantTable, User, Notification, sequelize } = require('../models');
 const { Op } = require('sequelize');
+
+async function getOverlappingTableIds(startTime, durationHours = 2, excludeReservationId = null, transaction = undefined) {
+    const endTime = new Date(startTime.getTime() + durationHours * 60 * 60 * 1000);
+    const whereClause = {
+        status: { [Op.in]: ['PENDING', 'CONFIRMED', 'CHECKED_IN'] },
+        table_id: { [Op.ne]: null },
+        [Op.and]: [
+            { reservationTime: { [Op.lt]: endTime } },
+            sequelize.where(
+                sequelize.fn('DATE_ADD', sequelize.col('reservationTime'), sequelize.literal(`INTERVAL ${durationHours} HOUR`)),
+                { [Op.gt]: startTime }
+            )
+        ]
+    };
+    if (excludeReservationId) {
+        whereClause.id = { [Op.ne]: excludeReservationId };
+    }
+    const overlapping = await Reservation.findAll({
+        where: whereClause,
+        attributes: ['table_id'],
+        transaction
+    });
+    return [...new Set(overlapping.map(r => Number(r.table_id)).filter(Boolean))];
+}
+
+// API gợi ý danh sách bàn trống theo khung giờ & số khách (dùng cho trang booking.html)
+exports.getAvailableTablesForSlot = async (req, res, next) => {
+    try {
+        const { time, guests } = req.query;
+        const guestsNum = Math.max(1, Number(guests || 1));
+        const startTime = time ? new Date(time) : new Date(Date.now() + 60 * 60 * 1000);
+        if (Number.isNaN(startTime.getTime())) {
+            return res.status(400).json({ message: "Thời gian kiểm tra bàn không hợp lệ!" });
+        }
+
+        const occupiedIds = await getOverlappingTableIds(startTime, 2);
+        const allTables = await RestaurantTable.findAll({
+            order: [['tableNumber', 'ASC'], ['id', 'ASC']]
+        });
+
+        const nowDiffMins = (startTime.getTime() - Date.now()) / 60000;
+        const isNearNow = nowDiffMins <= 90;
+
+        const mapped = allTables.map(t => {
+            const plain = t.toJSON();
+            const isSlotTaken = occupiedIds.includes(Number(plain.id));
+            const isBusyNow = isNearNow && ['OCCUPIED', 'CLEANING'].includes(String(plain.status).toUpperCase());
+            const enoughCapacity = Number(plain.capacity || 4) >= guestsNum;
+            const availableForSlot = !isSlotTaken && !isBusyNow;
+            return {
+                id: plain.id,
+                tableNumber: plain.tableNumber,
+                capacity: plain.capacity,
+                status: plain.status,
+                enoughCapacity,
+                availableForSlot,
+                recommended: availableForSlot && enoughCapacity,
+                conflictReason: isSlotTaken
+                    ? 'Đã có khách đặt trong khung giờ này'
+                    : (isBusyNow ? 'Bàn đang có khách / đang dọn' : (!enoughCapacity ? `Sức chứa ${plain.capacity} khách (< ${guestsNum})` : ''))
+            };
+        });
+
+        res.json({
+            time: startTime.toISOString(),
+            guests: guestsNum,
+            tables: mapped,
+            suggestedTables: mapped.filter(t => t.recommended)
+        });
+    } catch (error) {
+        next(error);
+    }
+};
 
 exports.createReservation = async (req, res, next) => {
     const t = await sequelize.transaction();
     try {
-        const { guestName, guestPhone, reservationTime, numberOfGuests, note, user_id } = req.body;
+        const { guestName, guestPhone, reservationTime, numberOfGuests, note, user_id, table_id } = req.body;
 
-        // 1. Validate dữ liệu đầu vào (BUG-02: chặn số khách âm, giờ trong quá khứ, SĐT sai định dạng)
+        // 1. Validate dữ liệu đầu vào
         const cleanName = String(guestName || '').trim();
         if (!cleanName || cleanName.length < 2) {
             await t.rollback();
@@ -36,53 +109,60 @@ exports.createReservation = async (req, res, next) => {
             return res.status(400).json({ message: "Định dạng thời gian đặt bàn không hợp lệ!" });
         }
 
-        // Cho phép sai số 5 phút so với hiện tại, từ chối mọi thời điểm trong quá khứ
         if (startTime.getTime() < Date.now() - 5 * 60 * 1000) {
             await t.rollback();
             return res.status(400).json({ message: "Thời gian đặt bàn phải ở trong tương lai! Không thể đặt lịch cho thời điểm đã qua." });
         }
 
-        const durationHours = 2;
-        const endTime = new Date(startTime.getTime() + durationHours * 60 * 60 * 1000);
+        // 2. Kiểm tra trùng bàn trong cùng khung giờ (±2h)
+        const occupiedTableIds = await getOverlappingTableIds(startTime, 2, null, t);
+        const nowDiffMins = (startTime.getTime() - Date.now()) / 60000;
+        const isNearNow = nowDiffMins <= 90;
 
-        // 2. Kiểm tra trùng bàn trong cùng khung giờ (BUG-01: tính cả trạng thái PENDING, CONFIRMED, CHECKED_IN)
-        const overlappingReservations = await Reservation.findAll({
-            where: {
-                status: { [Op.in]: ['PENDING', 'CONFIRMED', 'CHECKED_IN'] },
-                table_id: { [Op.ne]: null },
-                [Op.and]: [
-                    {
-                        reservationTime: {
-                            [Op.lt]: endTime
-                        }
-                    },
-                    sequelize.where(
-                        sequelize.fn('DATE_ADD', sequelize.col('reservationTime'), sequelize.literal(`INTERVAL ${durationHours} HOUR`)),
-                        { [Op.gt]: startTime }
-                    )
-                ]
-            },
-            attributes: ['table_id'],
-            transaction: t
-        });
-
-        const occupiedTableIds = overlappingReservations.map(r => r.table_id).filter(Boolean);
-
-        const availableTable = await RestaurantTable.findOne({
-            where: {
-                capacity: { [Op.gte]: guestsNum },
-                id: { [Op.notIn]: occupiedTableIds.length > 0 ? occupiedTableIds : [-1] },
-                status: { [Op.ne]: 'CLEANING' }
-            },
+        const allTables = await RestaurantTable.findAll({
             order: [['capacity', 'ASC'], ['tableNumber', 'ASC']],
             transaction: t
         });
 
-        if (!availableTable) {
-            await t.rollback();
-            return res.status(400).json({
-                message: "Rất tiếc, hiện tại không còn bàn trống phù hợp với số lượng khách và khung giờ bạn yêu cầu. Vui lòng chọn khung giờ khác!"
-            });
+        const freeTables = allTables.filter(tbl => {
+            const busyByRes = occupiedTableIds.includes(Number(tbl.id));
+            const busyNow = isNearNow && ['OCCUPIED', 'CLEANING'].includes(String(tbl.status).toUpperCase());
+            return !busyByRes && !busyNow;
+        });
+
+        const suggestedTables = freeTables
+            .filter(tbl => Number(tbl.capacity || 4) >= guestsNum)
+            .map(tbl => ({ id: tbl.id, tableNumber: tbl.tableNumber, capacity: tbl.capacity }));
+
+        let chosenTable = null;
+        if (table_id) {
+            const requestedTable = allTables.find(tbl => Number(tbl.id) === Number(table_id));
+            if (!requestedTable) {
+                await t.rollback();
+                return res.status(404).json({ message: "Bàn bạn chọn không tồn tại trong hệ thống." });
+            }
+            const isFree = freeTables.some(tbl => Number(tbl.id) === Number(requestedTable.id));
+            if (!isFree) {
+                await t.rollback();
+                return res.status(409).json({
+                    conflict: true,
+                    message: suggestedTables.length > 0
+                        ? `Bàn #${requestedTable.tableNumber} đã có người đặt trong khung giờ này. Vui lòng chọn một trong các bàn còn trống được gợi ý bên dưới!`
+                        : `Bàn #${requestedTable.tableNumber} đã có người đặt và hiện không còn bàn trống phù hợp trong khung giờ này. Vui lòng chọn khung giờ khác!`,
+                    suggestedTables
+                });
+            }
+            chosenTable = requestedTable;
+        } else {
+            chosenTable = freeTables.find(tbl => Number(tbl.capacity || 4) >= guestsNum) || null;
+            if (!chosenTable) {
+                await t.rollback();
+                return res.status(409).json({
+                    conflict: true,
+                    message: "Rất tiếc, hiện tại không còn bàn trống phù hợp với số lượng khách và khung giờ bạn yêu cầu. Vui lòng chọn khung giờ khác!",
+                    suggestedTables: freeTables.map(tbl => ({ id: tbl.id, tableNumber: tbl.tableNumber, capacity: tbl.capacity }))
+                });
+            }
         }
 
         let resolvedUserId = user_id || req.user?.id || null;
@@ -97,7 +177,7 @@ exports.createReservation = async (req, res, next) => {
         }
 
         const reservation = await Reservation.create({
-            table_id: availableTable.id,
+            table_id: chosenTable.id,
             user_id: resolvedUserId,
             guestName: cleanName,
             guestPhone: cleanPhone,
@@ -109,10 +189,10 @@ exports.createReservation = async (req, res, next) => {
 
         await t.commit();
         res.status(201).json({
-            message: "Đặt bàn thành công",
+            message: `Đặt Bàn #${chosenTable.tableNumber} thành công! Vui lòng chờ Lễ tân duyệt lịch.`,
             data: {
                 ...reservation.toJSON(),
-                tableNumber: availableTable.tableNumber
+                tableNumber: chosenTable.tableNumber
             }
         });
     } catch (error) {
@@ -126,7 +206,7 @@ exports.checkIn = async (req, res, next) => {
     const t = await sequelize.transaction();
     try {
         const { id } = req.params;
-        const reservation = await Reservation.findByPk(id);
+        const reservation = await Reservation.findByPk(id, { transaction: t });
 
         if (!reservation) {
             await t.rollback();
@@ -134,49 +214,44 @@ exports.checkIn = async (req, res, next) => {
         }
 
         const status = String(reservation.status || '').toUpperCase();
-        if (status !== 'CONFIRMED' && status !== 'PENDING') {
+        // Tách bạch rạch ròi: PHẢI qua bước Duyệt (CONFIRMED) mới được Nhận bàn (CHECKED_IN)
+        if (status !== 'CONFIRMED') {
             await t.rollback();
-            return res.status(400).json({ message: "Trạng thái đặt bàn không hợp lệ để nhận bàn" });
+            return res.status(400).json({
+                message: status === 'PENDING'
+                    ? "Đơn đặt bàn đang ở trạng thái 'Chờ duyệt'. Vui lòng bấm nút 'Duyệt' trước khi xác nhận Nhận bàn!"
+                    : "Trạng thái đặt bàn không hợp lệ để nhận bàn."
+            });
         }
 
-        // Logic check: Only allow check-in within 30 mins before or 30 mins after reservationTime (unless force/table_id is passed from Host/Staff UI)
-        const forceCheckIn = Boolean(req.body && (req.body.force || req.body.table_id));
-        if (!forceCheckIn) {
-            const now = new Date();
-            const resTime = new Date(reservation.reservationTime);
-            const diffMins = (now - resTime) / 60000;
-
-            if (diffMins < -30 || diffMins > 30) {
-                await t.rollback();
-                return res.status(400).json({
-                    message: "Chỉ có thể nhấn nhận bàn trong khoảng 30 phút trước hoặc 30 phút sau giờ đặt bàn!"
-                });
-            }
+        if (!reservation.table_id) {
+            await t.rollback();
+            return res.status(400).json({ message: "Lịch đặt bàn chưa được gán số bàn hợp lệ!" });
         }
 
-        const targetTableId = (req.body && req.body.table_id) ? Number(req.body.table_id) : reservation.table_id;
-        if (req.body && req.body.table_id && Number(req.body.table_id) !== Number(reservation.table_id)) {
-            if (reservation.table_id) {
-                await RestaurantTable.update(
-                    { status: 'AVAILABLE' },
-                    { where: { id: reservation.table_id, status: 'BOOKED' }, transaction: t }
-                );
-            }
-            reservation.table_id = targetTableId;
+        // Tuyệt đối KHÔNG tự ý đổi sang bàn khác không có sự đồng ý của khách
+        const assignedTable = await RestaurantTable.findByPk(reservation.table_id, { transaction: t });
+        if (!assignedTable) {
+            await t.rollback();
+            return res.status(404).json({ message: "Không tìm thấy bàn đã đặt của khách!" });
+        }
+        if (String(assignedTable.status).toUpperCase() === 'OCCUPIED') {
+            await t.rollback();
+            return res.status(409).json({
+                message: `Bàn #${assignedTable.tableNumber} hiện đang có khách ngồi. Vui lòng hoàn tất/dọn bàn trước khi nhận khách mới hoặc liên hệ khách xác nhận đổi bàn!`
+            });
         }
 
         reservation.status = 'CHECKED_IN';
         await reservation.save({ transaction: t });
 
-        if (targetTableId) {
-            await RestaurantTable.update(
-                { status: 'OCCUPIED' },
-                { where: { id: targetTableId }, transaction: t }
-            );
-        }
+        await assignedTable.update({ status: 'OCCUPIED' }, { transaction: t });
 
         await t.commit();
-        res.json({ message: "Xác nhận nhận bàn thành công" });
+        res.json({
+            message: `Đã nhận bàn thành công cho khách tại Bàn #${assignedTable.tableNumber} (Đang ăn).`,
+            tableNumber: assignedTable.tableNumber
+        });
     } catch (error) {
         await t.rollback();
         next(error);
@@ -184,63 +259,124 @@ exports.checkIn = async (req, res, next) => {
 };
 
 exports.cancelReservation = async (req, res, next) => {
+    const t = await sequelize.transaction();
     try {
         const { id } = req.params;
-        const reservation = await Reservation.findByPk(id);
+        const reason = String(req.body?.reason || '').trim();
+        const reservation = await Reservation.findByPk(id, { transaction: t });
 
         if (!reservation) {
+            await t.rollback();
             return res.status(404).json({ message: "Không tìm thấy thông tin đặt bàn" });
         }
 
-        // Kiểm tra quyền: chỉ Host/Staff/Admin hoặc chính chủ đơn đặt bàn mới được hủy
         const role = String(req.user?.role || '').toUpperCase();
         const isStaff = ['ADMIN', 'STAFF', 'HOST'].includes(role);
         if (!isStaff) {
-            const isOwner = reservation.user_id && Number(reservation.user_id) === Number(req.user?.id);
+            const isOwner = (reservation.user_id && Number(reservation.user_id) === Number(req.user?.id)) ||
+                (req.user?.phone && String(reservation.guestPhone || '').trim() === String(req.user.phone).trim());
             if (!isOwner) {
+                await t.rollback();
                 return res.status(403).json({
                     message: "Bạn không có quyền hủy lịch đặt bàn này! Chỉ nhân viên nhà hàng hoặc chính chủ đặt bàn mới được thực hiện."
+                });
+            }
+
+            // Nếu khách tự hủy sát giờ dùng bữa (< 30 phút) -> hướng dẫn gọi Hotline
+            const minsUntil = (new Date(reservation.reservationTime).getTime() - Date.now()) / 60000;
+            if (minsUntil >= 0 && minsUntil < 30) {
+                await t.rollback();
+                return res.status(400).json({
+                    requireHotline: true,
+                    hotline: '0909 999 999',
+                    message: "Lịch đặt bàn còn dưới 30 phút nữa là đến giờ hẹn dùng bữa. Vui lòng gọi Hotline 0909 999 999 để Lễ tân hỗ trợ hủy trực tiếp!"
                 });
             }
         }
 
         const status = String(reservation.status || '').toUpperCase();
         if (status !== 'PENDING' && status !== 'CONFIRMED') {
+            await t.rollback();
             return res.status(400).json({
-                message: "Chỉ có thể hủy lịch đặt bàn ở trạng thái 'Chờ duyệt' (PENDING) hoặc 'Đã xác nhận' (CONFIRMED)!"
+                message: "Chỉ có thể hủy lịch đặt bàn ở trạng thái 'Chờ duyệt' (PENDING) hoặc 'Đã duyệt' (CONFIRMED)!"
             });
         }
 
+        const cancelTag = reason ? `[Lý do hủy: ${reason}]` : '[Khách/Nhân viên hủy lịch]';
+        reservation.note = [reservation.note, cancelTag].filter(Boolean).join(' | ');
         reservation.status = 'CANCELLED';
-        await reservation.save();
+        await reservation.save({ transaction: t });
 
-        res.json({ message: "Đã hủy đặt bàn thành công" });
+        // Giải phóng bàn về AVAILABLE nếu bàn đang BOOKED và không có lịch CONFIRMED khác giữ bàn
+        if (reservation.table_id) {
+            const otherConfirmed = await Reservation.count({
+                where: {
+                    id: { [Op.ne]: reservation.id },
+                    table_id: reservation.table_id,
+                    status: 'CONFIRMED',
+                    reservationTime: { [Op.gte]: new Date(Date.now() - 30 * 60000) }
+                },
+                transaction: t
+            });
+            if (otherConfirmed === 0) {
+                await RestaurantTable.update(
+                    { status: 'AVAILABLE' },
+                    { where: { id: reservation.table_id, status: 'BOOKED' }, transaction: t }
+                );
+            }
+        }
+
+        await t.commit();
+        res.json({ message: "Đã hủy đặt bàn thành công", reason: reason || null });
     } catch (error) {
+        await t.rollback();
         next(error);
     }
 };
 
 exports.confirmReservation = async (req, res, next) => {
+    const t = await sequelize.transaction();
     try {
         const { id } = req.params;
-        const reservation = await Reservation.findByPk(id);
+        const reservation = await Reservation.findByPk(id, { transaction: t });
 
         if (!reservation) {
+            await t.rollback();
             return res.status(404).json({ message: "Không tìm thấy thông tin đặt bàn" });
         }
 
         const status = String(reservation.status || '').toUpperCase();
         if (status !== 'PENDING') {
+            await t.rollback();
             return res.status(400).json({
-                message: "Chỉ có thể xác nhận lịch đặt bàn ở trạng thái 'Chờ duyệt' (PENDING)!"
+                message: "Chỉ có thể duyệt lịch đặt bàn đang ở trạng thái 'Chờ duyệt' (PENDING)!"
             });
         }
 
         reservation.status = 'CONFIRMED';
-        await reservation.save();
+        await reservation.save({ transaction: t });
 
-        res.json({ message: "Xác nhận đặt bàn thành công", data: reservation });
+        // Đồng bộ trạng thái bàn sang BOOKED (Đặt trước) ngay khi Lễ tân bấm Duyệt
+        let tableNumber = null;
+        if (reservation.table_id) {
+            const tbl = await RestaurantTable.findByPk(reservation.table_id, { transaction: t });
+            if (tbl) {
+                tableNumber = tbl.tableNumber;
+                if (String(tbl.status).toUpperCase() === 'AVAILABLE') {
+                    await tbl.update({ status: 'BOOKED' }, { transaction: t });
+                }
+            }
+        }
+
+        await t.commit();
+        res.json({
+            message: tableNumber
+                ? `Đã duyệt đặt bàn thành công! Bàn #${tableNumber} đã chuyển sang trạng thái 'Đặt trước'.`
+                : "Đã duyệt đặt bàn thành công!",
+            data: reservation
+        });
     } catch (error) {
+        await t.rollback();
         next(error);
     }
 };

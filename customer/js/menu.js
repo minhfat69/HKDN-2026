@@ -7,6 +7,7 @@ let qrErrorMessage = "";
 async function verifyTableQr() {
     const params = new URLSearchParams(window.location.search);
     const explicitQr = params.get("qr") || params.get("table") || params.get("tableId");
+    const resIdParam = params.get("resId");
     const savedQr = sessionStorage.getItem("appdatmon_table_qr");
     const qr = explicitQr || savedQr;
 
@@ -23,6 +24,34 @@ async function verifyTableQr() {
         if (!table || !table.id) {
             throw new Error("Mã QR không hợp lệ hoặc bàn không tồn tại.");
         }
+
+        // Khóa gọi món từ xa nếu bàn đang ở trạng thái Cần dọn sau khi thanh toán
+        if (String(table.status || "").toUpperCase() === "CLEANING") {
+            throw new Error(`Bàn #${table.tableNumber} vừa thanh toán xong và đang chờ dọn. Phiên gọi món cũ đã được khóa.`);
+        }
+
+        // Nếu mở từ nút "Gọi món" trong lịch sử đặt bàn (?resId=...), kiểm tra đơn đặt bàn đã COMPLETED/CANCELLED chưa
+        if (resIdParam) {
+            const token = localStorage.getItem("appdatmon_customer_token");
+            if (token) {
+                try {
+                    const myRes = await api("/api/reservations/my-reservations");
+                    const matchedRes = Array.isArray(myRes) ? myRes.find(r => String(r.id) === String(resIdParam)) : null;
+                    if (matchedRes) {
+                        const rSt = String(matchedRes.status || "").toUpperCase();
+                        if (rSt === "COMPLETED" || rSt === "CANCELLED" || rSt === "EXPIRED") {
+                            throw new Error("Phiên đặt bàn này đã hoàn tất thanh toán. Quyền gọi món từ xa vào bàn cũ đã bị khóa!");
+                        }
+                    }
+                } catch (resErr) {
+                    if (resErr.message && resErr.message.includes("đã bị khóa")) throw resErr;
+                }
+            }
+            if (String(table.status || "").toUpperCase() === "AVAILABLE") {
+                throw new Error(`Bàn #${table.tableNumber} hiện đã thanh toán và trở về trạng thái Trống. Quyền gọi món từ xa đã đóng.`);
+            }
+        }
+
         sessionStorage.setItem("appdatmon_table_qr", String(table.qrCode || qr));
         sessionStorage.setItem("appdatmon_table", JSON.stringify(table));
         qrTableVerified = true;
@@ -66,20 +95,52 @@ let orderCustomerState = {
                     INIT
 ==================================================*/
 
+const PAGE_MENU_MODE = document.body?.dataset?.menuMode || (document.getElementById("cartItems") ? "qr-order" : "catalog");
+const IS_CATALOG_ONLY = PAGE_MENU_MODE === "catalog";
+
 document.addEventListener("DOMContentLoaded", async () => {
-    if (!productGrid || !categorySelect || !searchInput || !cartItems || !totalPrice) {
+    if (!productGrid || !categorySelect || !searchInput) {
         return;
     }
 
-    await verifyTableQr();
-    await Promise.all([
-        loadCategories(),
-        loadProducts(),
-        loadAvailableVouchers(),
-        loadAllTablesForMenu()
-    ]);
+    // Gắn nút mở QR modal từ trang Thực đơn hoặc Cổng khóa QR
+    document.getElementById("openQrFromMenuBtn")?.addEventListener("click", e => {
+        if (typeof window.openQrScanner === "function") window.openQrScanner(e.currentTarget);
+    });
+    document.getElementById("openQrFromOrderGateBtn")?.addEventListener("click", e => {
+        if (typeof window.openQrScanner === "function") window.openQrScanner(e.currentTarget);
+    });
 
-    // Nếu khách đã đăng nhập tài khoản trên trình duyệt, tự động nạp & đồng bộ điểm/hạng thẻ MỚI NHẤT từ server (Bug 5)
+    // CHẾ ĐỘ 1: TRANG THỰC ĐƠN (menu.html) — Chỉ xem món ăn, không đặt món tự do
+    if (IS_CATALOG_ONLY) {
+        await Promise.all([loadCategories(), loadProducts()]);
+        searchInput.addEventListener("input", renderProducts);
+        categorySelect.addEventListener("change", renderProducts);
+        return;
+    }
+
+    // CHẾ ĐỘ 2: TRANG GỌI MÓN TẠI BÀN BẰNG QR (order.html) — Bắt buộc có mã QR bàn hợp lệ
+    const gateEl = document.getElementById("qrRequiredGate");
+    const workspaceEl = document.getElementById("qrOrderWorkspace");
+    const badgeEl = document.getElementById("activeQrTableBadge");
+    const cartTagEl = document.getElementById("cartTableTag");
+    const gateReasonEl = document.getElementById("qrGateReason");
+
+    const verified = await verifyTableQr();
+    if (!verified) {
+        if (gateEl) gateEl.style.display = "block";
+        if (workspaceEl) workspaceEl.style.display = "none";
+        if (gateReasonEl && qrErrorMessage) gateReasonEl.textContent = qrErrorMessage;
+        return;
+    }
+
+    const activeTable = JSON.parse(sessionStorage.getItem("appdatmon_table") || "null");
+    if (gateEl) gateEl.style.display = "none";
+    if (workspaceEl) workspaceEl.style.display = "block";
+    if (badgeEl && activeTable) badgeEl.textContent = `• Bàn #${activeTable.tableNumber}`;
+    if (cartTagEl && activeTable) cartTagEl.textContent = `(Bàn #${activeTable.tableNumber})`;
+
+    // Đồng bộ điểm/hạng thẻ MỚI NHẤT từ server trước khi tải Voucher (để biết mã nào đã dùng)
     try {
         const rawUser = localStorage.getItem("appdatmon_customer_user") || localStorage.getItem("appdatmon_user");
         const savedUser = JSON.parse(rawUser || "null");
@@ -101,6 +162,13 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
     } catch (_) {}
 
+    await Promise.all([
+        loadCategories(),
+        loadProducts(),
+        loadAvailableVouchers(),
+        loadAllTablesForMenu()
+    ]);
+
     mountGuestOrderControls();
     renderCart();
 
@@ -115,7 +183,11 @@ document.addEventListener("DOMContentLoaded", async () => {
 
 async function loadAvailableVouchers() {
     try {
-        const list = await api("/api/ops/vouchers");
+        const params = new URLSearchParams();
+        if (orderCustomerState.memberUser?.id) params.set("user_id", String(orderCustomerState.memberUser.id));
+        if (orderCustomerState.memberUser?.phone) params.set("phone", String(orderCustomerState.memberUser.phone));
+        const qs = params.toString() ? `?${params.toString()}` : "";
+        const list = await api(`/api/ops/vouchers${qs}`);
         availableVouchers = Array.isArray(list) ? list.filter(v => v.isActive !== false) : [];
     } catch (_) {
         availableVouchers = [];
@@ -149,7 +221,8 @@ async function loadCategories() {
 
 async function loadProducts() {
     try {
-        products = await api("/api/products?available=true");
+        // Lấy toàn bộ thực đơn kể cả món tạm hết để giữ hiển thị làm mờ + nhãn "Tạm hết món"
+        products = await api("/api/products");
         renderProducts();
     } catch (error) {
         console.error("Load products error:", error);
@@ -191,13 +264,18 @@ function getProductImage(product) {
 
 function renderCard(product) {
     const imageUrl = getProductImage(product);
+    const isSoldOut = product.isAvailable === false || (product.stock != null && Number(product.stock) <= 0);
     const vipBadge = product.isSecretMenu
-        ? `<span style="position:absolute; top:12px; right:12px; background:linear-gradient(135deg,#f59e0b,#d97706); color:#fff; font-size:11px; font-weight:800; padding:4px 10px; border-radius:99px; box-shadow:0 4px 10px rgba(0,0,0,0.3)">👑 VIP Secret</span>`
+        ? `<span style="position:absolute; top:12px; right:12px; background:linear-gradient(135deg,#f59e0b,#d97706); color:#fff; font-size:11px; font-weight:800; padding:4px 10px; border-radius:99px; box-shadow:0 4px 10px rgba(0,0,0,0.3); z-index:2">👑 VIP Secret</span>`
+        : "";
+    const soldOutBadge = isSoldOut
+        ? `<span style="position:absolute; top:12px; left:12px; background:rgba(220,38,38,0.94); color:#fff; font-size:11.5px; font-weight:800; padding:5px 11px; border-radius:99px; box-shadow:0 4px 10px rgba(0,0,0,0.35); z-index:2">🚫 Tạm hết món</span>`
         : "";
 
     productGrid.innerHTML += `
-        <div class="product-card">
+        <div class="product-card ${isSoldOut ? "product-card-soldout" : ""}" style="${isSoldOut ? "opacity:0.56; filter:grayscale(0.55);" : ""}">
             <div class="product-image" style="position:relative">
+                ${soldOutBadge}
                 ${vipBadge}
                 <img
                     src="${imageUrl}"
@@ -210,9 +288,15 @@ function renderCard(product) {
                 <p>${product.description || "Hương vị Nhật Bản tươi ngon chuẩn FutureSushi."}</p>
                 <div class="product-footer">
                     <div class="product-price">${Number(product.price).toLocaleString("vi-VN")}đ</div>
-                    <button class="add-cart" onclick="addToCart(${product.id})" title="Thêm vào giỏ hàng">
-                        <i class="fa-solid fa-cart-plus"></i>
-                    </button>
+                    ${IS_CATALOG_ONLY ? (
+                        isSoldOut
+                            ? `<span style="font-size:11.5px; padding:4px 9px; border-radius:99px; background:rgba(239,68,68,0.18); color:#f87171; font-weight:700;">Tạm hết món</span>`
+                            : `<span style="font-size:11.5px; padding:4px 9px; border-radius:99px; background:rgba(34,197,94,0.14); color:#4ade80; font-weight:600;">Phục vụ tại quán</span>`
+                    ) : (
+                        isSoldOut
+                            ? `<button class="add-cart" disabled title="Món hiện đang tạm hết" style="opacity:0.55; cursor:not-allowed; background:#52525b; color:#e4e4e7;"><i class="fa-solid fa-ban"></i></button>`
+                            : `<button class="add-cart" onclick="addToCart(${product.id})" title="Thêm vào giỏ hàng"><i class="fa-solid fa-cart-plus"></i></button>`
+                    )}
                 </div>
             </div>
         </div>
@@ -226,6 +310,10 @@ function renderCard(product) {
 window.addToCart = function(id) {
     const product = products.find(p => Number(p.id) === Number(id));
     if (!product) return;
+    if (product.isAvailable === false || (product.stock != null && Number(product.stock) <= 0)) {
+        showToast(`Món "${product.name}" hiện đang tạm hết, mong quý khách thông cảm!`);
+        return;
+    }
 
     const item = cart.find(i => Number(i.id) === Number(id));
     if (item) {
@@ -267,7 +355,8 @@ async function refreshDiscountAndRenderCart() {
                 body: JSON.stringify({
                     subtotal,
                     voucherCode: orderCustomerState.voucherCode || undefined,
-                    user_id: orderCustomerState.customerType === "MEMBER" ? orderCustomerState.memberUser?.id : undefined
+                    user_id: orderCustomerState.customerType === "MEMBER" ? orderCustomerState.memberUser?.id : undefined,
+                    phone: orderCustomerState.customerType === "MEMBER" ? orderCustomerState.memberUser?.phone : undefined
                 })
             });
             orderCustomerState.discountPreview = res;
@@ -309,12 +398,8 @@ function renderCart() {
         `;
     });
 
-    const tierAndVoucherDisc = Number(orderCustomerState.discountPreview?.totalDiscount || 0);
-    const maxPointsAllowed = orderCustomerState.customerType === "MEMBER" && orderCustomerState.memberUser
-        ? Math.min(Number(orderCustomerState.memberUser.points || 0), Math.max(0, subtotal - tierAndVoucherDisc))
-        : 0;
-    const pointsDisc = Math.min(Number(orderCustomerState.usedPoints || 0), maxPointsAllowed);
-    const totalDiscount = tierAndVoucherDisc + pointsDisc;
+    // Điểm tích lũy chỉ cộng dồn để xét thăng hạng (không trừ điểm)
+    const totalDiscount = Number(orderCustomerState.discountPreview?.totalDiscount || 0);
     const finalAmount = Math.max(0, subtotal - totalDiscount);
 
     totalPrice.innerHTML = finalAmount.toLocaleString("vi-VN") + "đ";
@@ -333,7 +418,7 @@ function getCurrentCartUserTier() {
 
 function getClientVoucherTierRule(voucher) {
     const code = String(voucher?.code || "").toUpperCase();
-    const requiredTier = String(voucher?.requiredTier || (
+    const requiredTier = String(voucher?.requiredTier || voucher?.minTier || (
         code.startsWith("VIP") ? "VIP" :
         code.startsWith("GOLD") ? "GOLD" :
         (code.startsWith("SILVER") || code === "SUSHI50K") ? "SILVER" : "ALL"
@@ -342,6 +427,7 @@ function getClientVoucherTierRule(voucher) {
         requiredTier === "VIP" ? "Chỉ dành cho hạng VIP (≥ 100.000 điểm)" :
         requiredTier === "GOLD" ? "Dành cho hạng GOLD trở lên (≥ 40.000 điểm)" :
         requiredTier === "SILVER" ? "Dành cho hạng SILVER trở lên (≥ 10.000 điểm)" :
+        requiredTier === "MEMBER" ? "Dành cho thành viên đã đăng ký" :
         "Áp dụng cho tất cả khách hàng"
     );
     return { requiredTier, tierNote };
@@ -362,7 +448,7 @@ function refreshEligibleVoucherOptions(subtotal) {
 
     const currentVal = orderCustomerState.voucherCode || "";
     const eligibleList = availableVouchers.filter(v =>
-        subtotal > 0 && subtotal >= Number(v.minOrderValue || 0) && isVoucherTierAllowed(v)
+        !v.alreadyUsed && subtotal > 0 && subtotal >= Number(v.minOrderValue || 0) && isVoucherTierAllowed(v)
     );
 
     selectEl.innerHTML = `<option value="">-- Chọn Voucher (${eligibleList.length}/${availableVouchers.length} mã dùng được) --</option>` +
@@ -371,12 +457,15 @@ function refreshEligibleVoucherOptions(subtotal) {
             const tierOk = isVoucherTierAllowed(v);
             const { requiredTier } = getClientVoucherTierRule(v);
             const amountOk = subtotal > 0 && subtotal >= minVal;
-            const isEligible = tierOk && amountOk;
+            const used = Boolean(v.alreadyUsed);
+            const isEligible = !used && tierOk && amountOk;
             const needMore = Math.max(0, minVal - subtotal);
             const discLabel = v.discountType === "PERCENT" ? `${Number(v.discountValue)}%` : `${Number(v.discountValue).toLocaleString("vi-VN")}đ`;
 
             let reason = `Đơn từ ${minVal.toLocaleString("vi-VN")}đ`;
-            if (!tierOk) {
+            if (used) {
+                reason = "Đã dùng (1 lần/mã)";
+            } else if (!tierOk) {
                 reason = `Chỉ hạng ${requiredTier}`;
             } else if (subtotal > 0 && !amountOk) {
                 reason = `Thiếu ${needMore.toLocaleString("vi-VN")}đ`;
@@ -387,22 +476,24 @@ function refreshEligibleVoucherOptions(subtotal) {
             </option>`;
         }).join("");
 
-    // Nếu mã đang chọn không còn đủ điều kiện hạng hoặc đơn tối thiểu -> tự động gỡ mã và báo ngắn gọn
+    // Nếu mã đang chọn không còn đủ điều kiện -> tự động gỡ mã và báo ngắn gọn
     if (currentVal) {
         const activeV = availableVouchers.find(v => v.code === currentVal);
         if (activeV) {
             const tierOk = isVoucherTierAllowed(activeV);
             const minVal = Number(activeV.minOrderValue || 0);
-            if (!tierOk || subtotal < minVal) {
+            if (activeV.alreadyUsed || !tierOk || subtotal < minVal) {
                 orderCustomerState.voucherCode = "";
                 orderCustomerState.discountPreview = null;
                 const inputEl = document.getElementById("voucherInput");
                 if (inputEl) inputEl.value = "";
                 if (statusEl) {
                     const { tierNote } = getClientVoucherTierRule(activeV);
-                    statusEl.innerHTML = !tierOk
-                        ? `<span style="color:#f87171;">🔒 Mã ${currentVal} ${tierNote.toLowerCase()}.</span>`
-                        : `<span style="color:#facc15;">⚠️ Cần đơn tối thiểu ${minVal.toLocaleString("vi-VN")}đ để dùng mã ${currentVal}.</span>`;
+                    statusEl.innerHTML = activeV.alreadyUsed
+                        ? `<span style="color:#f87171;">🔒 Bạn đã sử dụng mã ${currentVal} trước đó (mỗi tài khoản tối đa 1 lần/mã).</span>`
+                        : !tierOk
+                            ? `<span style="color:#f87171;">🔒 Mã ${currentVal} ${tierNote.toLowerCase()}.</span>`
+                            : `<span style="color:#facc15;">⚠️ Cần đơn tối thiểu ${minVal.toLocaleString("vi-VN")}đ để dùng mã ${currentVal}.</span>`;
                 }
             }
         }
@@ -455,21 +546,15 @@ function mountGuestOrderControls() {
     const memberPoints = Number(orderCustomerState.memberUser?.points || 0);
 
     extraDiv.innerHTML = `
-        <!-- 1. Hình thức & Bàn -->
-        ${!qrTableVerified ? `
-            <div id="qrVerifyBanner" style="padding:8px 10px; border-radius:9px; background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.35); color:#fde68a; font-size:12px; line-height:1.4;">
-                ⚠️ ${qrErrorMessage || "Chưa quét QR bàn. Hãy chọn đúng số bàn bên dưới hoặc chuyển sang Giao tận nơi."}
+        <!-- 1. Thông tin Bàn đã xác thực qua mã QR (Khóa cố định đúng số bàn) -->
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 12px; border-radius:10px; background:rgba(14,165,233,0.14); border:1px solid rgba(56,189,248,0.4); color:#e0f2fe;">
+            <div>
+                <div style="font-size:11px; color:#7dd3fc; font-weight:600; text-transform:uppercase;">Bàn đã xác thực QR</div>
+                <div style="font-size:14px; font-weight:800; color:#fff;">🍽️ Bàn #${currentTable?.tableNumber || "?"} (${currentTable?.capacity || 4} chỗ)</div>
             </div>
-        ` : ""}
-        <div style="display:grid; grid-template-columns:1fr 112px; gap:6px;">
-            <select id="orderModeSelect" aria-label="Chọn hình thức đặt món" style="padding:9px 10px; border-radius:9px; background:#232329; color:#fff; border:1px solid #383842; font-weight:600; font-size:12.5px;">
-                <option value="DINE_IN">🍽️ Ăn tại bàn</option>
-                <option value="DELIVERY">🛵 Giao tận nơi</option>
-            </select>
-            <select id="menuTableSelect" aria-label="Chọn bàn đang ngồi" style="padding:9px 8px; border-radius:9px; background:#232329; color:#38bdf8; border:1px solid #383842; font-weight:700; font-size:12.5px;" title="Bàn đang ngồi">
-                <option value="">Chọn bàn</option>
-                ${allTablesList.map(t => `<option value="${t.id}" ${currentTable?.id && Number(t.id) === Number(currentTable.id) ? "selected" : ""}>Bàn #${t.tableNumber}</option>`).join("")}
-            </select>
+            <span style="font-size:11px; padding:3px 8px; border-radius:99px; background:#0369a1; color:#e0f2fe; font-weight:700;">🔒 Cố định</span>
+            <input type="hidden" id="orderModeSelect" value="DINE_IN" />
+            <input type="hidden" id="menuTableSelect" value="${currentTable?.id || ""}" />
         </div>
 
         <!-- 2. Thành viên & Điểm thưởng (Gọn 1 khối rõ ràng) -->
@@ -485,15 +570,12 @@ function mountGuestOrderControls() {
                         </div>
                     </div>
                     <div style="text-align:right; flex-shrink:0;">
-                        <div style="font-size:11px; color:#a1a1aa;">Điểm khả dụng</div>
-                        <div style="font-weight:800; color:#4ade80; font-size:13px;">${memberPoints.toLocaleString("vi-VN")} đ</div>
+                        <div style="font-size:11px; color:#a1a1aa;">Điểm tích lũy</div>
+                        <div style="font-weight:800; color:#4ade80; font-size:13px;">${memberPoints.toLocaleString("vi-VN")} điểm</div>
                     </div>
                 </div>
-                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:8px; border-top:1px dashed #32323c;">
-                    <label for="memberUsePointsInput" style="font-size:12px; color:#cbd5e1;">Đổi điểm (1đ = 1₫)</label>
-                    <div style="display:flex; align-items:center; gap:5px;">
-                        <input id="memberUsePointsInput" type="number" min="0" max="${memberPoints}" step="1000" value="0" style="width:92px; padding:5px 8px; border-radius:7px; background:#16161b; color:#fde047; border:1px solid #454552; font-weight:700; text-align:right; font-size:12.5px;" />
-                    </div>
+                <div style="font-size:11.5px; color:#94a3b8; padding-top:7px; border-top:1px dashed #32323c; line-height:1.45;">
+                    🏆 Điểm chỉ cộng dồn để xét thăng hạng & mở khóa Voucher (không trừ điểm, không tuột hạng).
                 </div>
             ` : `
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:12px; color:#a1a1aa;">
@@ -747,7 +829,8 @@ async function applyVoucherPreview(code) {
             body: JSON.stringify({
                 subtotal,
                 voucherCode: code,
-                user_id: orderCustomerState.customerType === "MEMBER" ? orderCustomerState.memberUser?.id : undefined
+                user_id: orderCustomerState.customerType === "MEMBER" ? orderCustomerState.memberUser?.id : undefined,
+                phone: orderCustomerState.customerType === "MEMBER" ? orderCustomerState.memberUser?.phone : undefined
             })
         });
         orderCustomerState.discountPreview = res;
@@ -790,32 +873,9 @@ async function checkout() {
         }
     }
 
-    // Luồng 1: Đặt hàng Web Delivery
+    // Luồng 1: Đặt hàng Web Delivery (không dùng trên trang QR tại bàn)
     if (orderMode === "DELIVERY") {
-        const deliveryAddress = prompt("Nhập địa chỉ giao hàng tận nơi:");
-        if (!deliveryAddress) return;
-        const recipientPhone = prompt("Nhập số điện thoại người nhận:", orderCustomerState.memberUser?.phone || "");
-        if (!recipientPhone) return;
-
-        try {
-            const result = await api("/api/ops/delivery/order", {
-                method: "POST",
-                body: JSON.stringify({
-                    user_id: isMember ? orderCustomerState.memberUser?.id : null,
-                    items: cart.map(item => ({ product_id: item.id, quantity: item.quantity, note: item.note || "" })),
-                    deliveryAddress,
-                    recipientPhone,
-                    voucherCode: voucherCode || null,
-                    note: customNote,
-                    paymentMethod: "PAYOS"
-                })
-            });
-            showToast(result.message || "Đặt đơn giao hàng thành công!");
-            cart = [];
-            renderCart();
-        } catch (error) {
-            showToast(error.message);
-        }
+        showToast("Trang gọi món QR chỉ áp dụng dùng bữa tại bàn.");
         return;
     }
 
@@ -830,10 +890,11 @@ async function checkout() {
 
     const body = {
         table_id: selectedTableId,
+        source: "CUSTOMER_QR",
         customerType: isMember ? "MEMBER" : "GUEST",
         user_id: isMember ? orderCustomerState.memberUser?.id : null,
         customerPhone: isMember ? orderCustomerState.memberUser?.phone : null,
-        used_points: isMember ? Number(orderCustomerState.usedPoints || 0) : 0,
+        used_points: 0,
         voucherCode: voucherCode || null,
         items: cart.map(item => ({
             product_id: item.id,
@@ -848,11 +909,12 @@ async function checkout() {
             method: "POST",
             body: JSON.stringify(body)
         });
-        showToast(result.message || "Đã gửi đơn xuống bếp thành công!");
+        showToast(result.message || "Đã gửi đơn gọi món! Lễ tân/Thu ngân đang xác nhận bàn để chuyển xuống Bếp.");
         cart = [];
         orderCustomerState.usedPoints = 0;
-        const ptsInput = document.getElementById("memberUsePointsInput");
-        if (ptsInput) ptsInput.value = "0";
+        orderCustomerState.voucherCode = "";
+        orderCustomerState.discountPreview = null;
+        await loadAvailableVouchers();
         renderCart();
         refreshGuestTableTracker(selectedTableId);
     } catch (error) {
@@ -875,24 +937,28 @@ async function refreshGuestTableTracker(tableId) {
             return;
         }
         const stMap = {
-            PENDING: "⏳ Chờ xác nhận",
-            CONFIRMED: "✅ Đã xác nhận",
+            PENDING: "⏳ Chờ Lễ tân xác nhận chuyển Bếp",
+            CONFIRMED: "✅ Đã chuyển xuống Bếp",
             PREPARING: "🔥 Bếp đang nấu",
             READY: "🍽️ Đã xong (Sẵn sàng phục vụ)"
         };
         box.innerHTML = `
             <div style="font-weight:700; color:#38bdf8; margin-bottom:6px;">📡 Đơn đang phục vụ tại Bàn #${tableId}</div>
-            ${orders.map(o => `
+            ${orders.map(o => {
+                const hasPendingApproval = (o.OrderItems || []).some(it => String(it.status || "").toUpperCase() === "PENDING_APPROVAL");
+                const statusLabel = hasPendingApproval ? "🔔 Chờ Lễ tân/Thu ngân duyệt chuyển Bếp" : (stMap[o.status] || o.status);
+                return `
                 <div style="padding:6px 0; border-bottom:1px dashed #334155;">
-                    <div><strong>Đơn #${o.id}</strong>: <span style="color:#fde047;">${stMap[o.status] || o.status}</span></div>
+                    <div><strong>Đơn #${o.id}</strong>: <span style="color:#fde047;">${statusLabel}</span></div>
                     <div style="font-size:12px; color:#cbd5e1;">
                         Thành tiền: <strong>${Number(o.finalPrice).toLocaleString("vi-VN")}đ</strong>
                         ${Number(o.discountAmount) > 0 ? `<span style="color:#4ade80"> (Đã giảm ${Number(o.discountAmount).toLocaleString("vi-VN")}đ)</span>` : ""}
                     </div>
                 </div>
-            `).join("")}
-            <button type="button" onclick="alert('Đã gửi yêu cầu thanh toán của Bàn #${tableId} tới quầy Thu ngân!')" style="margin-top:8px; width:100%; padding:8px; border-radius:8px; border:0; background:#16a34a; color:#fff; font-weight:700; cursor:pointer;">
-                💳 Yêu cầu thanh toán (Tiền mặt / QR)
+            `;
+            }).join("")}
+            <button type="button" onclick="window.requestTablePayment(${orders[0].id}, ${tableId})" style="margin-top:8px; width:100%; padding:9px; border-radius:8px; border:0; background:#16a34a; color:#fff; font-weight:700; cursor:pointer;">
+                💳 Gọi nhân viên thanh toán (Tiền mặt / QR)
             </button>
         `;
     } catch (e) {
@@ -905,3 +971,15 @@ async function refreshGuestTableTracker(tableId) {
         `;
     }
 }
+
+window.requestTablePayment = async function(orderId, tableId) {
+    try {
+        const res = await api(`/api/orders/${orderId}/request-payment`, {
+            method: "POST",
+            body: JSON.stringify({ tableId })
+        });
+        showToast(res.message || "Đã gửi yêu cầu thanh toán tới Thu ngân!");
+    } catch (err) {
+        showToast(err.message || "Không thể gửi yêu cầu thanh toán lúc này.");
+    }
+};

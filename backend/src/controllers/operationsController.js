@@ -4,6 +4,63 @@ const {
 } = require('../models');
 const { Op } = require('sequelize');
 
+// Tự động tính lại Giá vốn (COGS) và Số suất tối đa (stock) cho các món dựa trên Công thức Định lượng (Recipe) & Kho nguyên liệu (FEFO)
+async function syncProductMetricsFromRecipes(transaction) {
+    const [allRecipes, allIngredients, allBatches] = await Promise.all([
+        Recipe.findAll({ transaction }),
+        Ingredient.findAll({ transaction }),
+        InventoryBatch.findAll({
+            where: { quantityRemaining: { [Op.gt]: 0 } },
+            order: [['expDate', 'ASC']],
+            transaction
+        })
+    ]);
+
+    const ingMap = new Map(allIngredients.map(i => [Number(i.id), i]));
+    const fefoCostMap = new Map();
+    for (const b of allBatches) {
+        const iid = Number(b.ingredient_id);
+        if (!fefoCostMap.has(iid) && Number(b.unitCost || 0) > 0) {
+            fefoCostMap.set(iid, Number(b.unitCost));
+        }
+    }
+
+    const recipesByProduct = new Map();
+    for (const r of allRecipes) {
+        const pid = Number(r.product_id);
+        if (!recipesByProduct.has(pid)) recipesByProduct.set(pid, []);
+        recipesByProduct.get(pid).push(r);
+    }
+
+    for (const [productId, recs] of recipesByProduct.entries()) {
+        let computedCost = 0;
+        let maxServings = Infinity;
+        for (const r of recs) {
+            const ing = ingMap.get(Number(r.ingredient_id));
+            const reqAmt = Number(r.amountRequired || 0);
+            if (!ing || reqAmt <= 0) continue;
+            const unitCost = Number(ing.costPerUnit || 0) > 0
+                ? Number(ing.costPerUnit)
+                : (fefoCostMap.get(Number(ing.id)) || 0);
+            computedCost += reqAmt * unitCost;
+            const possible = Math.floor(Number(ing.totalQuantity || 0) / reqAmt);
+            if (possible < maxServings) maxServings = possible;
+        }
+        const product = await Product.findByPk(productId, { transaction });
+        if (!product) continue;
+        const safeStock = Number.isFinite(maxServings) ? Math.max(0, maxServings) : product.stock;
+        const updateFields = { stock: safeStock };
+        if (computedCost > 0) {
+            updateFields.costPrice = Math.round(computedCost);
+        }
+        if (safeStock <= 0) {
+            updateFields.isAvailable = false;
+        }
+        await product.update(updateFields, { transaction });
+    }
+}
+exports.syncProductMetricsFromRecipes = syncProductMetricsFromRecipes;
+
 // Hàm phụ trợ: Tự động trừ kho nguyên vật liệu theo lô sắp hết hạn trước (FEFO) dựa trên Recipe
 async function deductIngredientsByOrder(orderId, transaction) {
     const order = await Order.findByPk(orderId, {
@@ -13,6 +70,7 @@ async function deductIngredientsByOrder(orderId, transaction) {
     if (!order || order.isRecipeDeducted) return;
 
     for (const item of order.OrderItems || []) {
+        if (String(item.status || '').toUpperCase() === 'CANCELLED') continue;
         const recipes = await Recipe.findAll({ where: { product_id: item.product_id }, transaction });
         for (const rec of recipes) {
             let needed = Number(rec.amountRequired) * Number(item.quantity);
@@ -39,6 +97,7 @@ async function deductIngredientsByOrder(orderId, transaction) {
         }
     }
     await order.update({ isRecipeDeducted: true }, { transaction });
+    await syncProductMetricsFromRecipes(transaction).catch(() => {});
 }
 exports.deductIngredientsByOrder = deductIngredientsByOrder;
 
@@ -99,29 +158,33 @@ const TIER_LABEL = {
     VIP: 'Hạng VIP'
 };
 
-function getVoucherTierRule(voucherCode) {
-    const code = String(voucherCode || '').trim().toUpperCase();
-    if (code.startsWith('VIP')) {
-        return {
-            requiredTier: 'VIP',
-            tierNote: 'Chỉ dành cho hạng VIP (≥ 100.000 điểm)'
-        };
+function getVoucherTierRule(voucherOrCode) {
+    const isObj = voucherOrCode && typeof voucherOrCode === 'object';
+    const code = String(isObj ? voucherOrCode.code : voucherOrCode || '').trim().toUpperCase();
+    const explicitMinTier = isObj && voucherOrCode.minTier ? String(voucherOrCode.minTier).trim().toUpperCase() : null;
+
+    let requiredTier = explicitMinTier;
+    if (!requiredTier || requiredTier === 'ALL') {
+        if (explicitMinTier === 'ALL' && !code.startsWith('VIP') && !code.startsWith('GOLD') && !code.startsWith('SILVER') && code !== 'SUSHI50K') {
+            requiredTier = 'ALL';
+        } else if (!explicitMinTier) {
+            if (code.startsWith('VIP')) requiredTier = 'VIP';
+            else if (code.startsWith('GOLD')) requiredTier = 'GOLD';
+            else if (code.startsWith('SILVER') || code === 'SUSHI50K') requiredTier = 'SILVER';
+            else requiredTier = 'ALL';
+        }
     }
-    if (code.startsWith('GOLD')) {
-        return {
-            requiredTier: 'GOLD',
-            tierNote: 'Dành cho hạng GOLD trở lên (≥ 40.000 điểm)'
-        };
-    }
-    if (code.startsWith('SILVER') || code === 'SUSHI50K') {
-        return {
-            requiredTier: 'SILVER',
-            tierNote: 'Dành cho hạng SILVER trở lên (≥ 10.000 điểm)'
-        };
-    }
+
+    const noteMap = {
+        VIP: 'Chỉ dành cho hạng VIP (≥ 100.000 điểm)',
+        GOLD: 'Dành cho hạng GOLD trở lên (≥ 40.000 điểm)',
+        SILVER: 'Dành cho hạng SILVER trở lên (≥ 10.000 điểm)',
+        MEMBER: 'Dành cho khách hàng có tài khoản Thành viên (từ MEMBER trở lên)',
+        ALL: 'Áp dụng cho tất cả khách hàng'
+    };
     return {
-        requiredTier: 'ALL',
-        tierNote: 'Áp dụng cho tất cả khách hàng'
+        requiredTier: requiredTier || 'ALL',
+        tierNote: noteMap[requiredTier] || noteMap.ALL
     };
 }
 
@@ -132,13 +195,42 @@ function isTierEligibleForVoucher(userTier, requiredTier) {
     return userRank >= reqRank;
 }
 
+// Kiểm tra giới hạn mỗi tài khoản / SĐT chỉ được dùng 1 lần cho mỗi mã Voucher
+async function hasCustomerUsedVoucher(voucherCode, userId = null, phone = null, excludeOrderId = null, transaction = undefined) {
+    const cleanCode = String(voucherCode || '').trim().toUpperCase();
+    if (!cleanCode) return false;
+    const cleanPhone = phone ? String(phone).trim() : '';
+    if (!userId && !cleanPhone) return false;
+
+    const identityOr = [];
+    if (userId) identityOr.push({ user_id: Number(userId) });
+    if (cleanPhone) {
+        identityOr.push({ customerPhone: cleanPhone });
+        identityOr.push({ recipientPhone: cleanPhone });
+        identityOr.push({ note: { [Op.like]: `%[MEMBER:${cleanPhone}]%` } });
+    }
+
+    const where = {
+        voucherCode: cleanCode,
+        status: { [Op.ne]: 'CANCELLED' },
+        [Op.or]: identityOr
+    };
+    if (excludeOrderId) {
+        where.id = { [Op.ne]: Number(excludeOrderId) };
+    }
+
+    const usedCount = await Order.count({ where, transaction });
+    return usedCount > 0;
+}
+
 exports.getVoucherTierRule = getVoucherTierRule;
 exports.isTierEligibleForVoucher = isTierEligibleForVoucher;
+exports.hasCustomerUsedVoucher = hasCustomerUsedVoucher;
 exports.TIER_LABEL = TIER_LABEL;
 
 exports.previewDiscount = async (req, res) => {
     try {
-        const { subtotal, voucherCode, user_id, phone } = req.body;
+        const { subtotal, voucherCode, user_id, phone, orderId } = req.body;
         const amount = Number(subtotal || 0);
         let tierDiscount = 0;
         let tierName = 'GUEST';
@@ -172,10 +264,17 @@ exports.previewDiscount = async (req, res) => {
             if (v.expiredAt && new Date(v.expiredAt) < new Date()) return res.status(400).json({ message: 'Mã giảm giá đã hết hạn' });
             if (v.usageLimit > 0 && v.usedCount >= v.usageLimit) return res.status(400).json({ message: 'Mã giảm giá đã hết lượt sử dụng' });
 
-            const tierRule = getVoucherTierRule(v.code);
+            const tierRule = getVoucherTierRule(v);
             if (!isTierEligibleForVoucher(tierName, tierRule.requiredTier)) {
                 return res.status(400).json({
                     message: `Mã ${v.code} ${tierRule.tierNote.toLowerCase()}. Hạng hiện tại của bạn: ${TIER_LABEL[tierName] || tierName}.`
+                });
+            }
+
+            const alreadyUsed = await hasCustomerUsedVoucher(v.code, user?.id || user_id, user?.phone || phone, orderId);
+            if (alreadyUsed) {
+                return res.status(400).json({
+                    message: `Tài khoản / SĐT này đã sử dụng mã ${v.code} trước đó (mỗi mã chỉ được dùng tối đa 1 lần).`
                 });
             }
 
@@ -192,6 +291,7 @@ exports.previewDiscount = async (req, res) => {
                 code: v.code,
                 discountType: v.discountType,
                 discountValue: v.discountValue,
+                minTier: tierRule.requiredTier,
                 requiredTier: tierRule.requiredTier,
                 tierNote: tierRule.tierNote
             };
@@ -201,25 +301,35 @@ exports.previewDiscount = async (req, res) => {
         const vatAmount = Math.round(Math.max(0, amount - totalDiscount) * 0.08);
         const finalPrice = Math.max(0, amount - totalDiscount);
 
-        res.json({ subtotal: amount, tierName: user ? tierName : 'MEMBER', tierDiscount, voucherDiscount, totalDiscount, vatAmount, finalPrice, memberInfo, appliedVoucher });
+        res.json({ subtotal: amount, tierName: user ? tierName : 'GUEST', tierDiscount, voucherDiscount, totalDiscount, vatAmount, finalPrice, memberInfo, appliedVoucher });
     } catch (err) {
         res.status(500).json({ message: err.message });
     }
 };
 
 exports.getAllVouchers = async (req, res) => {
+    const { user_id, phone } = req.query || {};
     const list = await Voucher.findAll({ order: [['id', 'DESC']] });
-    const enriched = list.map(v => {
+    const enriched = await Promise.all(list.map(async v => {
         const plain = typeof v.toJSON === 'function' ? v.toJSON() : v;
-        const rule = getVoucherTierRule(plain.code);
-        return { ...plain, requiredTier: rule.requiredTier, tierNote: rule.tierNote };
-    });
+        const rule = getVoucherTierRule(plain);
+        const alreadyUsed = (user_id || phone)
+            ? await hasCustomerUsedVoucher(plain.code, user_id, phone).catch(() => false)
+            : false;
+        return { ...plain, minTier: rule.requiredTier, requiredTier: rule.requiredTier, tierNote: rule.tierNote, alreadyUsed };
+    }));
     res.json(enriched);
 };
 
 exports.createVoucher = async (req, res) => {
     try {
-        const payload = { ...req.body, code: String(req.body.code || '').trim().toUpperCase() };
+        const allowedTiers = ['ALL', 'MEMBER', 'SILVER', 'GOLD', 'VIP'];
+        const rawTier = String(req.body.minTier || 'ALL').trim().toUpperCase();
+        const payload = {
+            ...req.body,
+            code: String(req.body.code || '').trim().toUpperCase(),
+            minTier: allowedTiers.includes(rawTier) ? rawTier : 'ALL'
+        };
         const created = await Voucher.create(payload);
         res.status(201).json(created);
     } catch (err) {
@@ -522,8 +632,10 @@ exports.importStockByBarcode = async (req, res) => {
             costPerUnit: Number(unitCost || ingredient.costPerUnit)
         }, { transaction: t });
 
+        await syncProductMetricsFromRecipes(t);
+
         await t.commit();
-        res.status(201).json({ message: 'Nhập kho bằng mã Barcode thành công', data: { ingredient, batch } });
+        res.status(201).json({ message: 'Nhập kho bằng mã Barcode thành công & đã tự động cập nhật số suất + Giá vốn (COGS) các món liên quan!', data: { ingredient, batch } });
     } catch (err) {
         await t.rollback();
         res.status(400).json({ message: err.message });
@@ -533,33 +645,70 @@ exports.importStockByBarcode = async (req, res) => {
 exports.getRecipes = async (req, res) => {
     const list = await Recipe.findAll({
         include: [
-            { model: Product, as: 'product', attributes: ['id', 'name'] },
-            { model: Ingredient, as: 'ingredient', attributes: ['id', 'name', 'unit', 'barcode'] }
+            { model: Product, as: 'product', attributes: ['id', 'name', 'price', 'costPrice', 'stock'] },
+            { model: Ingredient, as: 'ingredient', attributes: ['id', 'name', 'unit', 'barcode', 'totalQuantity', 'costPerUnit'] }
         ]
     });
     res.json(list);
 };
 
 exports.saveRecipe = async (req, res) => {
+    const t = await sequelize.transaction();
     try {
         const { product_id, ingredient_id, amountRequired } = req.body;
         const [rec, created] = await Recipe.findOrCreate({
             where: { product_id, ingredient_id },
-            defaults: { amountRequired: Number(amountRequired) }
+            defaults: { amountRequired: Number(amountRequired) },
+            transaction: t
         });
-        if (!created) await rec.update({ amountRequired: Number(amountRequired) });
-        res.json({ message: 'Đã lưu công thức định lượng (Recipe)', data: rec });
+        if (!created) await rec.update({ amountRequired: Number(amountRequired) }, { transaction: t });
+        await syncProductMetricsFromRecipes(t);
+        await t.commit();
+        res.json({ message: 'Đã lưu công thức định lượng (Recipe) & tự động tính lại Số suất + Giá vốn (COGS)!', data: rec });
     } catch (err) {
+        await t.rollback();
         res.status(400).json({ message: err.message });
     }
 };
 
 exports.getPnLAndForecast = async (req, res) => {
     try {
-        const completedOrders = await Order.findAll({
-            where: { status: 'COMPLETED', paymentStatus: 'PAID' },
-            include: [{ model: OrderItem, as: 'OrderItems', include: [{ model: Product, as: 'Product' }] }]
-        });
+        const [completedOrders, allRecipes, allIngredients, voidWasteOrders, wasteLogs] = await Promise.all([
+            Order.findAll({
+                where: { status: 'COMPLETED', paymentStatus: 'PAID' },
+                include: [{ model: OrderItem, as: 'OrderItems', include: [{ model: Product, as: 'Product' }] }]
+            }),
+            Recipe.findAll().catch(() => []),
+            Ingredient.findAll().catch(() => []),
+            Order.findAll({
+                where: { status: 'CANCELLED', isWaste: true },
+                include: [{ model: OrderItem, as: 'OrderItems', include: [{ model: Product, as: 'Product' }] }]
+            }).catch(() => []),
+            VoidLog && typeof VoidLog.findAll === 'function'
+                ? VoidLog.findAll({
+                    where: { type: 'WASTE' },
+                    include: [{ model: OrderItem, as: 'orderItem', include: [{ model: Product, as: 'Product' }] }]
+                }).catch(() => [])
+                : []
+        ]);
+
+        // Tính bản đồ Giá vốn thực tế từng món từ công thức định lượng (Recipe) x giá vốn nguyên liệu kho
+        const ingCostMap = new Map(allIngredients.map(i => [Number(i.id), Number(i.costPerUnit || 0)]));
+        const recipeCostByProduct = new Map();
+        for (const r of allRecipes) {
+            const pid = Number(r.product_id);
+            const c = Number(r.amountRequired || 0) * (ingCostMap.get(Number(r.ingredient_id)) || 0);
+            recipeCostByProduct.set(pid, (recipeCostByProduct.get(pid) || 0) + c);
+        }
+
+        const resolveDishUnitCost = (product, fallbackUnitPrice = 0) => {
+            const pid = Number(product?.id || 0);
+            const fromRecipe = recipeCostByProduct.get(pid) || 0;
+            if (fromRecipe > 0) return fromRecipe;
+            const fromProduct = Number(product?.costPrice || 0);
+            if (fromProduct > 0) return fromProduct;
+            return Math.round(Number(fallbackUnitPrice || product?.price || 0) * 0.38);
+        };
 
         let totalRevenue = 0;
         let totalDiscount = 0;
@@ -570,8 +719,9 @@ exports.getPnLAndForecast = async (req, res) => {
             totalRevenue += Number(o.finalPrice || 0);
             totalDiscount += Number(o.discountAmount || 0);
             for (const item of o.OrderItems || []) {
+                if (String(item.status || '').toUpperCase() === 'CANCELLED') continue;
                 const qty = Number(item.quantity || 0);
-                const unitCost = Number(item.Product?.costPrice || (Number(item.unitPrice) * 0.38));
+                const unitCost = resolveDishUnitCost(item.Product, item.unitPrice);
                 totalCOGS += qty * unitCost;
 
                 const pName = item.Product?.name || `Món #${item.product_id}`;
@@ -581,8 +731,27 @@ exports.getPnLAndForecast = async (req, res) => {
             }
         }
 
-        const voidWasteOrders = await Order.findAll({ where: { status: 'CANCELLED', isWaste: true } });
-        const wasteCost = voidWasteOrders.reduce((s, o) => s + Number(o.totalPrice || 0) * 0.4, 0);
+        // Chi phí hao hụt (Waste): liên kết trực tiếp từ phiếu VoidLog (WASTE) + đơn hủy isWaste=true theo giá vốn thực tế
+        let wasteCost = 0;
+        const countedWasteOrderItemIds = new Set();
+        for (const log of wasteLogs) {
+            const oi = log.orderItem;
+            if (oi) countedWasteOrderItemIds.add(Number(oi.id));
+            const qty = Number(log.quantity || oi?.quantity || 1);
+            const unitCost = resolveDishUnitCost(oi?.Product, oi?.unitPrice || 0);
+            wasteCost += qty * unitCost;
+        }
+        for (const wo of voidWasteOrders) {
+            const items = wo.OrderItems || [];
+            if (items.length > 0) {
+                for (const item of items) {
+                    if (countedWasteOrderItemIds.has(Number(item.id))) continue;
+                    wasteCost += Number(item.quantity || 1) * resolveDishUnitCost(item.Product, item.unitPrice);
+                }
+            } else {
+                wasteCost += Number(wo.totalPrice || 0) * 0.38;
+            }
+        }
 
         const grossProfit = totalRevenue - totalCOGS - wasteCost;
         const profitMargin = totalRevenue > 0 ? ((grossProfit / totalRevenue) * 100).toFixed(1) : 0;
@@ -597,8 +766,8 @@ exports.getPnLAndForecast = async (req, res) => {
             }));
 
         res.json({
-            totalRevenue,
-            totalDiscount,
+            totalRevenue: Math.round(totalRevenue),
+            totalDiscount: Math.round(totalDiscount),
             totalCOGS: Math.round(totalCOGS),
             wasteCost: Math.round(wasteCost),
             grossProfit: Math.round(grossProfit),

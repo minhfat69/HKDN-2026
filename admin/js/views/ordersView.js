@@ -52,7 +52,8 @@ export function getOrderTableInfo(order, tables = []) {
   };
 }
 
-export function renderOrdersGrid(records, activeFilter = 'ALL', tables = []) {
+export function renderOrdersGrid(records, activeFilter = 'ALL', tables = [], options = {}) {
+  const readOnly = Boolean(options?.readOnly);
   if (!records || records.length === 0) {
     return `<div class="empty-state"><strong>Không có đơn hàng phù hợp</strong></div>`;
   }
@@ -118,7 +119,12 @@ export function renderOrdersGrid(records, activeFilter = 'ALL', tables = []) {
 
             <!-- Action Buttons Row -->
             <div class="row-actions" style="gap:0.45rem; justify-content:space-between; align-items:center">
-              ${rawStatus === 'PENDING' ? `
+              ${readOnly ? `
+                <div class="status-chip ${rawStatus === 'COMPLETED' ? 'status-completed' : rawStatus === 'CANCELLED' ? 'status-cancelled' : 'status-pending'}" style="flex:1; justify-content:center; padding:0.45rem 0.75rem; border-radius:10px; font-weight:700; font-size:0.82rem">
+                  <i class="fa-regular fa-eye"></i>
+                  ${rawStatus === 'PENDING' ? 'Chờ Lễ tân/Thu ngân duyệt' : (rawStatus === 'CONFIRMED' || rawStatus === 'PREPARING') ? 'Bếp đang chế biến' : rawStatus === 'READY' ? 'Hoàn thành món • Chờ thu tiền' : rawStatus === 'COMPLETED' ? 'Đã hoàn thành & Thanh toán' : 'Đơn đã hủy'}
+                </div>
+              ` : rawStatus === 'PENDING' ? `
                 <button type="button" class="btn btn-primary btn-small" data-action="confirm-order" data-id="${order.id}" style="font-weight:700; flex:1; padding:0.45rem 0.75rem" title="Xác nhận đơn và chuyển qua Bếp">
                   <i class="fa-solid fa-check"></i> Xác nhận
                 </button>
@@ -142,23 +148,9 @@ export function renderOrdersGrid(records, activeFilter = 'ALL', tables = []) {
                   <i class="fa-solid fa-ban"></i> Đơn đã hủy
                 </div>
               `}
-              <button type="button" class="btn btn-ghost btn-small" data-action="toggle-order-detail" data-id="${order.id}" style="padding:0.45rem 0.65rem" title="Xem chi tiết đơn"><i class="fa-solid fa-chevron-down"></i></button>
-            </div>
-
-            <div class="mini-card hidden" data-order-detail="${order.id}">
-              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.6rem; padding-bottom:0.4rem; border-bottom:1px dashed #cbd5e1">
-                <div><strong>Vị trí phục vụ:</strong> <span class="badge-inline" style="background:#e0f2fe; color:#004ac6; font-weight:800"><i class="fa-solid ${tableInfo.isTakeaway ? 'fa-bag-shopping' : 'fa-chair'}"></i> ${tableInfo.label}</span></div>
-                <div><i class="fa-solid fa-user"></i> <strong>${escapeHtml(customerName)}</strong></div>
-              </div>
-              <h4 class="mini-card-title">Ghi chú: ${escapeHtml(order.note || 'Không có')}</h4>
-              <div class="info-list" style="margin-top:0.6rem">
-                ${items.map(item => `
-                  <div class="info-row" style="padding:0.4rem 0.6rem">
-                    <span>${escapeHtml(item.Product?.name || `#${item.product_id}`)} x${item.quantity}</span>
-                    <strong>${formatCurrency(item.totalPrice || 0)}</strong>
-                  </div>
-                `).join('')}
-              </div>
+              <button type="button" class="btn btn-secondary btn-small" data-action="open-order-detail-modal" data-id="${order.id}" style="padding:0.45rem 0.75rem; font-weight:700" title="Xem chi tiết đơn trong Popup">
+                <i class="fa-solid fa-up-right-from-square"></i> Chi tiết
+              </button>
             </div>
           </article>
         `;

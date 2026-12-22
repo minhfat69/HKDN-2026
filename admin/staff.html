@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Quản Lý Đơn Hàng - Staff Studio</title>
+    <title>Quầy Thu Ngân - FutureSushi Cashier</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -20,50 +20,44 @@
             </div>
             <div>
               <h1 class="admin-brand-title">FutureSushi</h1>
-              <p class="admin-brand-subtitle">Nhân viên Phục vụ</p>
+              <p class="admin-brand-subtitle">Quầy Thu Ngân (Cashier)</p>
             </div>
           </div>
           <div class="admin-system-status">
             <span class="status-pulse-dot"></span>
-            <span>Đang trực ca phục vụ</span>
+            <span>Đang trực ca Thu ngân</span>
           </div>
         </div>
 
         <nav class="admin-sidebar-nav" aria-label="Navigation">
           <section class="admin-sidebar-section">
-            <div class="admin-sidebar-section-title">CHỨC NĂNG PHỤC VỤ</div>
+            <div class="admin-sidebar-section-title">CHỨC NĂNG THU NGÂN</div>
             <a class="nav-item active" href="staff.html">
               <span class="nav-item-main">
-                <span class="nav-icon-box"><i class="fa-solid fa-receipt"></i></span>
-                <span class="nav-label">Quản lý đơn hàng</span>
+                <span class="nav-icon-box"><i class="fa-solid fa-cash-register"></i></span>
+                <span class="nav-label">Đơn hàng & Thu tiền</span>
               </span>
             </a>
             <a class="nav-item" href="staff-tables.html">
               <span class="nav-item-main">
                 <span class="nav-icon-box"><i class="fa-solid fa-table-cells"></i></span>
-                <span class="nav-label">Quản lý bàn</span>
-              </span>
-            </a>
-            <a class="nav-item" href="staff-reservations.html">
-              <span class="nav-item-main">
-                <span class="nav-icon-box"><i class="fa-solid fa-calendar-check"></i></span>
-                <span class="nav-label">Quản lý đặt bàn</span>
+                <span class="nav-label">Sơ đồ bàn & Thanh toán</span>
               </span>
             </a>
             <a class="nav-item" href="staff-points.html">
               <span class="nav-item-main">
                 <span class="nav-icon-box"><i class="fa-solid fa-coins"></i></span>
-                <span class="nav-label">Quản lý tích điểm</span>
+                <span class="nav-label">Tích điểm thành viên</span>
               </span>
             </a>
           </section>
         </nav>
 
         <div class="admin-sidebar-profile">
-          <div class="admin-profile-avatar">ST</div>
+          <div class="admin-profile-avatar">TN</div>
           <div class="admin-profile-copy">
-            <div class="admin-profile-name">Nhân Viên Phục Vụ</div>
-            <div class="admin-profile-role">STAFF</div>
+            <div class="admin-profile-name">Thu Ngân Quầy</div>
+            <div class="admin-profile-role">STAFF / CASHIER</div>
           </div>
           <button class="admin-logout-button" data-action="logout" title="Đăng xuất">
             <i class="fa-solid fa-right-from-bracket"></i>
@@ -131,6 +125,9 @@
             </article>
           </section>
 
+          <!-- Khu vực Thông báo Thu ngân: Món đã chế biến xong & Khách yêu cầu thanh toán -->
+          <section id="cashier-alert-strip" style="display:grid; gap:0.75rem"></section>
+
           <!-- Quản lý đơn hàng Panel -->
           <section class="dashboard-panel" id="orders-section">
             <div class="dashboard-panel-header" style="flex-wrap:wrap; gap:1rem">
@@ -165,12 +162,39 @@
           <button class="btn btn-ghost btn-small" id="close-staff-payment-modal"><i class="fa-solid fa-xmark"></i></button>
         </div>
 
-        <div class="modal-body" style="display:grid; gap:1.2rem; padding:1rem 0">
+        <div class="modal-body" style="display:grid; gap:1rem; padding:0.75rem 0">
+          <!-- Chi tiết hóa đơn: Tạm tính, Hạng thành viên, Voucher & Tổng tiền -->
+          <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:14px; padding:0.9rem; display:grid; gap:0.45rem; font-size:0.86rem">
+            <div style="display:flex; justify-content:space-between; color:#334155">
+              <span>Tạm tính (<span id="payment-modal-items-count">0 món</span>):</span>
+              <strong id="payment-modal-subtotal">0 ₫</strong>
+            </div>
+            <div style="display:flex; justify-content:space-between; color:#15803d">
+              <span id="payment-modal-tier-label">Ưu đãi hạng thành viên:</span>
+              <strong id="payment-modal-tier-disc">-0 ₫</strong>
+            </div>
+            <div style="padding-top:0.45rem; border-top:1px dashed #cbd5e1; display:grid; gap:0.45rem">
+              <div style="display:flex; gap:0.4rem">
+                <select id="payment-voucher-select" style="flex:1; padding:0.45rem 0.6rem; border-radius:8px; border:1px solid #cbd5e1; font-size:0.82rem; font-weight:600">
+                  <option value="">-- Chọn mã Voucher khả dụng --</option>
+                </select>
+              </div>
+              <div style="display:flex; gap:0.4rem">
+                <input type="text" id="payment-voucher-input" placeholder="Hoặc nhập mã Voucher..." style="flex:1; padding:0.45rem 0.65rem; border-radius:8px; border:1px solid #cbd5e1; font-size:0.82rem; text-transform:uppercase" />
+                <button type="button" id="btn-apply-payment-voucher" class="btn btn-secondary btn-small" style="font-weight:700; white-space:nowrap">Áp mã</button>
+              </div>
+              <div id="payment-voucher-feedback" style="font-size:0.78rem; color:#64748b"></div>
+            </div>
+            <div style="display:flex; justify-content:space-between; color:#7c3aed">
+              <span>Giảm giá Voucher:</span>
+              <strong id="payment-modal-voucher-disc">-0 ₫</strong>
+            </div>
+          </div>
+
           <!-- Order Total Summary Header -->
-          <div style="background:linear-gradient(135deg, #004ac6, #1e3a8a); color:#ffffff; padding:1.2rem; border-radius:18px; text-align:center; box-shadow:0 8px 20px rgba(0,74,198,0.25)">
-            <div style="font-size:0.82rem; opacity:0.85; text-transform:uppercase; font-weight:700; letter-spacing:0.5px">Tổng Tiền Cần Thanh Toán</div>
-            <div style="font-size:2rem; font-weight:900; margin:0.2rem 0" id="payment-modal-amount">0 ₫</div>
-            <div style="font-size:0.8rem; opacity:0.9" id="payment-modal-items-count">0 món ăn trong đơn hàng</div>
+          <div style="background:linear-gradient(135deg, #004ac6, #1e3a8a); color:#ffffff; padding:1rem; border-radius:16px; text-align:center; box-shadow:0 8px 20px rgba(0,74,198,0.22)">
+            <div style="font-size:0.78rem; opacity:0.85; text-transform:uppercase; font-weight:700; letter-spacing:0.5px">Tổng Tiền Cần Thanh Toán</div>
+            <div style="font-size:1.85rem; font-weight:900; margin:0.15rem 0" id="payment-modal-amount">0 ₫</div>
           </div>
 
           <!-- Payment Method Selector Tabs -->
@@ -180,17 +204,17 @@
           </div>
 
           <!-- Panel 1: Tiền mặt -->
-          <div id="panel-pay-cash" style="display:grid; gap:1rem">
-            <div style="background:#f8fafc; padding:1rem; border-radius:14px; border:1px solid #cbd5e1">
-              <label style="font-size:0.85rem; font-weight:700; color:#111c2d; display:block; margin-bottom:0.4rem">Tiền khách đưa (₫)</label>
-              <input type="number" id="cash-given-input" placeholder="Ví dụ: 500000" style="width:100%; font-size:1.1rem; padding:0.6rem; border-radius:10px; border:1px solid #94a3b8; font-weight:800" />
-              <div style="margin-top:0.6rem; display:flex; justify-content:space-between; align-items:center; font-size:0.9rem">
+          <div id="panel-pay-cash" style="display:grid; gap:0.85rem">
+            <div style="background:#f8fafc; padding:0.9rem; border-radius:14px; border:1px solid #cbd5e1">
+              <label for="cash-given-input" style="font-size:0.85rem; font-weight:700; color:#111c2d; display:block; margin-bottom:0.4rem">Tiền khách đưa (₫)</label>
+              <input type="number" id="cash-given-input" min="0" step="1000" placeholder="Nhập số tiền khách đưa (≥ Tổng thanh toán)" style="width:100%; font-size:1.08rem; padding:0.6rem; border-radius:10px; border:1px solid #94a3b8; font-weight:800" />
+              <div style="margin-top:0.55rem; display:flex; justify-content:space-between; align-items:center; font-size:0.88rem">
                 <span style="color:#64748b">Tiền thừa trả khách:</span>
-                <strong style="font-size:1.1rem; color:#15803d" id="cash-change-text">0 ₫</strong>
+                <strong style="font-size:1.05rem; color:#15803d" id="cash-change-text">Nhập tiền khách đưa...</strong>
               </div>
             </div>
 
-            <button class="btn btn-primary" id="btn-confirm-cash-paid" style="width:100%; padding:0.8rem; font-size:1rem; font-weight:800">
+            <button type="button" class="btn btn-primary" id="btn-confirm-cash-paid" disabled style="width:100%; padding:0.8rem; font-size:1rem; font-weight:800">
               <i class="fa-solid fa-circle-check"></i> Xác Nhận Đã Thu Tiền Mặt
             </button>
           </div>
@@ -209,7 +233,7 @@
               <button class="btn btn-secondary btn-small" id="btn-check-payos-status" style="padding:0.6rem"><i class="fa-solid fa-rotate"></i> Kiểm tra PayOS</button>
             </div>
 
-            <button class="btn btn-primary" id="btn-confirm-transfer-paid" style="width:100%; padding:0.8rem; font-size:1rem; font-weight:800">
+            <button type="button" class="btn btn-primary" id="btn-confirm-transfer-paid" style="width:100%; padding:0.8rem; font-size:1rem; font-weight:800">
               <i class="fa-solid fa-circle-check"></i> Xác Nhận Đã Nhận Chuyển Khoản
             </button>
           </div>
@@ -240,6 +264,7 @@
       </div>
     </div>
 
-    <script src="./staff.js?v=1.0.5"></script>
+    <script src="./js/uiDialog.js?v=1.0.0"></script>
+    <script src="./staff.js?v=2.0.0"></script>
   </body>
 </html>
