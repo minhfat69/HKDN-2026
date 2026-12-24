@@ -378,7 +378,7 @@ function renderCart() {
     if (cart.length === 0) {
         cartItems.innerHTML = `<div class="empty-cart">Chưa có món ăn nào trong giỏ.</div>`;
         totalPrice.innerHTML = "0đ";
-        updatePricingBreakdownUI(0, 0, 0);
+        updatePricingBreakdownUI(0, 0, 0, 0);
         return;
     }
 
@@ -398,13 +398,15 @@ function renderCart() {
         `;
     });
 
-    // Điểm tích lũy chỉ cộng dồn để xét thăng hạng (không trừ điểm)
+    // Điểm tích lũy chỉ cộng dồn để xét thăng hạng (không trừ điểm), cộng thuế VAT 8%
     const totalDiscount = Number(orderCustomerState.discountPreview?.totalDiscount || 0);
-    const finalAmount = Math.max(0, subtotal - totalDiscount);
+    const taxableAmount = Math.max(0, subtotal - totalDiscount);
+    const vatAmount = Number(orderCustomerState.discountPreview?.vatAmount ?? Math.round(taxableAmount * 0.08));
+    const finalAmount = taxableAmount + vatAmount;
 
     totalPrice.innerHTML = finalAmount.toLocaleString("vi-VN") + "đ";
     refreshEligibleVoucherOptions(subtotal);
-    updatePricingBreakdownUI(subtotal, totalDiscount, finalAmount);
+    updatePricingBreakdownUI(subtotal, totalDiscount, vatAmount, finalAmount);
 }
 
 const VOUCHER_TIER_RANK = { ALL: -1, GUEST: -1, MEMBER: 0, SILVER: 1, GOLD: 2, VIP: 3 };
@@ -500,7 +502,7 @@ function refreshEligibleVoucherOptions(subtotal) {
     }
 }
 
-function updatePricingBreakdownUI(subtotal, totalDiscount, finalAmount) {
+function updatePricingBreakdownUI(subtotal, totalDiscount, vatAmount, finalAmount) {
     const box = document.getElementById("pricingBreakdownBox");
     if (!box) return;
 
@@ -518,6 +520,10 @@ function updatePricingBreakdownUI(subtotal, totalDiscount, finalAmount) {
                 <strong>-${totalDiscount.toLocaleString("vi-VN")}đ</strong>
             </div>
         ` : ""}
+        <div style="display:flex; justify-content:space-between; color:#38bdf8; font-size:13px;">
+            <span>Thuế GTGT (VAT 8%)</span>
+            <strong>+${Number(vatAmount || 0).toLocaleString("vi-VN")}đ</strong>
+        </div>
         <div style="display:flex; justify-content:space-between; color:${isMember ? "#facc15" : "#94a3b8"}; font-size:12px;">
             <span>Điểm tích lũy dự kiến</span>
             <strong>${isMember ? `+${estPoints.toLocaleString("vi-VN")} điểm` : "0 điểm (Vãng lai)"}</strong>
@@ -849,9 +855,56 @@ async function applyVoucherPreview(code) {
 }
 
 /*==================================================
-        CHECKOUT (HỖ TRỢ CẢ GUEST & MEMBER + VOUCHER)
+        CHECKOUT (HỖ TRỢ CẢ GUEST & MEMBER + VOUCHER + CHỐNG SPAM CLICK)
 ==================================================*/
+let isSubmittingOrder = false;
+let orderCooldownUntil = 0;
+let isRequestingPayment = false;
+let paymentCooldownTimer = null;
+
+function getPaymentCooldownKey(tableId) {
+    return `appdatmon_pay_req_cd_${tableId || "0"}`;
+}
+
+function getRemainingPaymentCooldown(tableId) {
+    const until = Number(sessionStorage.getItem(getPaymentCooldownKey(tableId)) || 0);
+    return Math.max(0, Math.ceil((until - Date.now()) / 1000));
+}
+
+function syncPaymentRequestButtonUI(tableId) {
+    const btn = document.getElementById("requestPaymentBtn");
+    if (!btn) return;
+    const rem = getRemainingPaymentCooldown(tableId);
+    if (isRequestingPayment) {
+        btn.disabled = true;
+        btn.style.opacity = "0.65";
+        btn.style.cursor = "not-allowed";
+        btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Đang gửi yêu cầu thanh toán...`;
+        return;
+    }
+    if (rem > 0) {
+        btn.disabled = true;
+        btn.style.opacity = "0.65";
+        btn.style.cursor = "not-allowed";
+        btn.innerHTML = `⏳ Đã gọi Thu ngân (gọi lại sau ${rem}s)`;
+        clearTimeout(paymentCooldownTimer);
+        paymentCooldownTimer = setTimeout(() => syncPaymentRequestButtonUI(tableId), 1000);
+    } else {
+        btn.disabled = false;
+        btn.style.opacity = "1";
+        btn.style.cursor = "pointer";
+        btn.innerHTML = `💳 Gọi nhân viên thanh toán (Tiền mặt / QR)`;
+    }
+}
+
 async function checkout() {
+    if (isSubmittingOrder) return;
+    const now = Date.now();
+    if (now < orderCooldownUntil) {
+        const waitSec = Math.ceil((orderCooldownUntil - now) / 1000);
+        showToast(`Vui lòng đợi ${waitSec} giây trước khi gửi lượt gọi món tiếp theo.`);
+        return;
+    }
     if (cart.length === 0) {
         showToast("Giỏ hàng đang trống.");
         return;
@@ -888,6 +941,15 @@ async function checkout() {
         return;
     }
 
+    const checkoutBtn = document.getElementById("checkoutBtn");
+    const origBtnHtml = checkoutBtn ? checkoutBtn.innerHTML : "Gửi đơn xuống Bếp";
+    isSubmittingOrder = true;
+    if (checkoutBtn) {
+        checkoutBtn.disabled = true;
+        checkoutBtn.style.opacity = "0.7";
+        checkoutBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Đang gửi đơn...`;
+    }
+
     const body = {
         table_id: selectedTableId,
         source: "CUSTOMER_QR",
@@ -914,12 +976,36 @@ async function checkout() {
         orderCustomerState.usedPoints = 0;
         orderCustomerState.voucherCode = "";
         orderCustomerState.discountPreview = null;
+        orderCooldownUntil = Date.now() + 5000; // Chặn click trùng trong 5 giây
         await loadAvailableVouchers();
         renderCart();
         refreshGuestTableTracker(selectedTableId);
+
+        if (checkoutBtn) {
+            let secs = 5;
+            checkoutBtn.innerHTML = `✅ Đã gửi đơn (chờ ${secs}s)`;
+            const cdInt = setInterval(() => {
+                secs--;
+                if (secs <= 0) {
+                    clearInterval(cdInt);
+                    checkoutBtn.disabled = false;
+                    checkoutBtn.style.opacity = "1";
+                    checkoutBtn.innerHTML = origBtnHtml;
+                } else {
+                    checkoutBtn.innerHTML = `✅ Đã gửi đơn (chờ ${secs}s)`;
+                }
+            }, 1000);
+        }
     } catch (error) {
         console.error("Checkout error:", error);
         showToast(error.message);
+        if (checkoutBtn) {
+            checkoutBtn.disabled = false;
+            checkoutBtn.style.opacity = "1";
+            checkoutBtn.innerHTML = origBtnHtml;
+        }
+    } finally {
+        isSubmittingOrder = false;
     }
 }
 
@@ -957,10 +1043,11 @@ async function refreshGuestTableTracker(tableId) {
                 </div>
             `;
             }).join("")}
-            <button type="button" onclick="window.requestTablePayment(${orders[0].id}, ${tableId})" style="margin-top:8px; width:100%; padding:9px; border-radius:8px; border:0; background:#16a34a; color:#fff; font-weight:700; cursor:pointer;">
+            <button type="button" id="requestPaymentBtn" onclick="window.requestTablePayment(${orders[0].id}, ${tableId})" style="margin-top:8px; width:100%; padding:9px; border-radius:8px; border:0; background:#16a34a; color:#fff; font-weight:700; cursor:pointer;">
                 💳 Gọi nhân viên thanh toán (Tiền mặt / QR)
             </button>
         `;
+        syncPaymentRequestButtonUI(tableId);
     } catch (e) {
         console.warn("Load live table tracker error:", e);
         box.innerHTML = `
@@ -973,13 +1060,27 @@ async function refreshGuestTableTracker(tableId) {
 }
 
 window.requestTablePayment = async function(orderId, tableId) {
+    if (isRequestingPayment) return;
+    const rem = getRemainingPaymentCooldown(tableId);
+    if (rem > 0) {
+        showToast(`Bạn vừa gửi yêu cầu thanh toán rồi. Vui lòng đợi ${rem} giây nếu cần gọi lại nhé!`);
+        syncPaymentRequestButtonUI(tableId);
+        return;
+    }
+
+    isRequestingPayment = true;
+    syncPaymentRequestButtonUI(tableId);
     try {
         const res = await api(`/api/orders/${orderId}/request-payment`, {
             method: "POST",
             body: JSON.stringify({ tableId })
         });
+        sessionStorage.setItem(getPaymentCooldownKey(tableId), String(Date.now() + 60000));
         showToast(res.message || "Đã gửi yêu cầu thanh toán tới Thu ngân!");
     } catch (err) {
         showToast(err.message || "Không thể gửi yêu cầu thanh toán lúc này.");
+    } finally {
+        isRequestingPayment = false;
+        syncPaymentRequestButtonUI(tableId);
     }
 };

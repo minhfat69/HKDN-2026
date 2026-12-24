@@ -123,13 +123,23 @@
   }
 
   window.uiToast = function uiToast(type = 'info', title = 'Thông báo', message = '', duration = 3500) {
+    let tType = type;
+    let tTitle = title;
+    let tMsg = message;
+    let tDuration = duration;
+    if (type && typeof type === 'object') {
+      tType = type.type || 'info';
+      tTitle = type.title || (tType === 'error' || tType === 'danger' ? 'Có lỗi xảy ra' : (tType === 'success' ? 'Thành công' : 'Thông báo'));
+      tMsg = type.message || '';
+      tDuration = type.duration || 3500;
+    }
     const root = getToastRoot();
     const el = document.createElement('div');
-    el.className = `fs-toast ${type}`;
+    el.className = `fs-toast ${tType}`;
     el.innerHTML = `
       <div style="min-width:0; flex:1">
-        ${title ? `<h4 class="fs-toast-title">${escapeText(title)}</h4>` : ''}
-        ${message ? `<p class="fs-toast-msg">${escapeText(message)}</p>` : ''}
+        ${tTitle ? `<h4 class="fs-toast-title">${escapeText(tTitle)}</h4>` : ''}
+        ${tMsg ? `<p class="fs-toast-msg">${escapeText(tMsg)}</p>` : ''}
       </div>
       <button type="button" class="fs-toast-close" aria-label="Đóng thông báo">×</button>
     `;
@@ -148,7 +158,7 @@
     while (root.children.length > 4) {
       root.firstElementChild?.remove();
     }
-    const timer = window.setTimeout(close, Math.max(1800, Number(duration) || 3500));
+    const timer = window.setTimeout(close, Math.max(1800, Number(tDuration) || 3500));
     return close;
   };
 

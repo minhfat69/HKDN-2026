@@ -94,26 +94,53 @@ function setQrStatus(message, type = "info") {
     qrStatus.className = `qr-status ${type}`;
 }
 
+function renderNativeMobileCameraBox(reasonMode = "http") {
+    if (!qrReaderElement) return;
+    const httpsTargetUrl = `https://${window.location.hostname}:3443${window.location.pathname}${window.location.search}#open-qr`;
+    const isHttpLan = reasonMode === "http";
+    qrReaderElement.classList.remove("qr-camera-error");
+    qrReaderElement.innerHTML = `
+        <div class="qr-native-cam-box">
+            <div class="qr-native-cam-icon">
+                <i class="fa-solid fa-camera"></i>
+            </div>
+            <div class="qr-native-cam-title">Quét mã QR bằng Camera điện thoại</div>
+            <div class="qr-native-cam-sub">
+                ${isHttpLan
+                    ? "Bấm nút bên dưới để mở Camera chụp mã QR trên bàn — hệ thống sẽ tự động nhận diện bàn ngay lập tức!"
+                    : "Bấm nút bên dưới để chụp hoặc chọn ảnh mã QR trên bàn."}
+            </div>
+            <label for="qrFileInput" class="btn btn-primary qr-native-cam-btn">
+                <i class="fa-solid fa-camera"></i> Mở Camera Quét Mã QR
+            </label>
+            ${isHttpLan ? `
+                <a href="${httpsTargetUrl}" class="qr-https-switch-link">
+                    <i class="fa-solid fa-lock"></i> Hoặc chuyển sang HTTPS (:3443) để quét trực tiếp
+                </a>
+            ` : ""}
+        </div>
+    `;
+}
+
 async function startQrScanner() {
     if (!qrReaderElement || qrStarting || qrScanning) return;
 
     if (typeof Html5Qrcode === "undefined") {
-        qrReaderElement.classList.add("qr-camera-error");
-        setQrStatus("Trình quét camera chưa sẵn sàng. Bạn có thể chọn ảnh mã QR hoặc nhập mã bàn bên dưới.", "error");
+        renderNativeMobileCameraBox("fallback");
+        setQrStatus("Chạm nút Camera bên trên để quét ảnh QR, hoặc nhập mã bàn bên dưới.", "info");
         return;
     }
 
     const isLocalhost = ["localhost", "127.0.0.1"].includes(window.location.hostname);
     if (!window.isSecureContext && !isLocalhost) {
-        qrReaderElement.classList.add("qr-camera-error");
-        setQrStatus(
-            "Trình duyệt điện thoại cần HTTPS để bật camera trực tiếp trong web. Hãy bấm 'Chụp / Chọn ảnh mã QR' bên dưới hoặc quét trực tiếp bằng Camera mặc định của điện thoại!",
-            "info"
-        );
+        // Trên điện thoại qua mạng LAN HTTP: hiện ngay nút Mở Camera Native (hoạt động không cần HTTPS) + link HTTPS :3443
+        renderNativeMobileCameraBox("http");
+        setQrStatus("Sẵn sàng quét QR bằng Camera điện thoại — chạm nút đỏ bên trên để quét ngay!", "info");
         return;
     }
 
     qrStarting = true;
+    qrReaderElement.innerHTML = "";
     try {
         if (!html5QrCode) {
             html5QrCode = new Html5Qrcode("qr-reader");
@@ -137,8 +164,8 @@ async function startQrScanner() {
         setQrStatus("Đưa mã QR trên bàn vào khung để quét...", "info");
     } catch (error) {
         console.warn("QR Scanner Error:", error);
-        qrReaderElement.classList.add("qr-camera-error");
-        setQrStatus("Không thể mở camera trực tiếp. Hãy dùng nút 'Chụp / Chọn ảnh mã QR' hoặc nhập mã bàn bên dưới.", "error");
+        renderNativeMobileCameraBox("fallback");
+        setQrStatus("Bấm 'Mở Camera Quét Mã QR' bên trên hoặc nhập mã bàn bên dưới.", "info");
     } finally {
         qrStarting = false;
     }
@@ -160,16 +187,17 @@ async function handleQrFileUpload(file) {
     setQrStatus("Đang giải mã ảnh QR...", "loading");
     try {
         await stopQrScanner();
-        if (!html5QrCode) {
-            html5QrCode = new Html5Qrcode("qr-reader");
-        }
+        if (qrReaderElement) qrReaderElement.innerHTML = "";
+        html5QrCode = new Html5Qrcode("qr-reader");
         const decodedText = await html5QrCode.scanFile(file, true);
         const qr = extractQrCodeValue(decodedText);
         await verifyQrAndOpenOrder(qr);
     } catch (err) {
         console.warn("QR File Scan Error:", err);
         qrProcessing = false;
-        setQrStatus("Không nhận diện được mã QR trong ảnh. Vui lòng chụp rõ mã QR hơn hoặc nhập mã bàn.", "error");
+        const isLocalhost = ["localhost", "127.0.0.1"].includes(window.location.hostname);
+        renderNativeMobileCameraBox(!window.isSecureContext && !isLocalhost ? "http" : "fallback");
+        setQrStatus("Không nhận diện được mã QR trong ảnh. Hãy chụp rõ mã QR hơn hoặc nhập mã bàn bên dưới.", "error");
     }
 }
 

@@ -32,8 +32,13 @@ router.post('/shifts/close', verifyToken, isStaffOrAdmin, operationsController.c
 // Kho FEFO, Công thức định lượng (Recipe) & Báo cáo P&L
 router.get('/inventory', verifyToken, isKitchenOrStaffOrAdmin, operationsController.getInventory);
 router.post('/inventory/import-barcode', verifyToken, isAdmin, operationsController.importStockByBarcode);
+router.put('/inventory/ingredients/:id', verifyToken, isAdmin, operationsController.updateIngredient);
+router.delete('/inventory/ingredients/:id', verifyToken, isAdmin, operationsController.deleteIngredient);
+router.put('/inventory/batches/:id', verifyToken, isAdmin, operationsController.updateBatch);
+router.delete('/inventory/batches/:id', verifyToken, isAdmin, operationsController.deleteBatch);
 router.get('/recipes', verifyToken, isKitchenOrStaffOrAdmin, operationsController.getRecipes);
 router.post('/recipes', verifyToken, isAdmin, operationsController.saveRecipe);
+router.delete('/recipes/:id', verifyToken, isAdmin, operationsController.deleteRecipe);
 router.get('/analytics/pnl', verifyToken, isAdmin, operationsController.getPnLAndForecast);
 
 module.exports = router;

@@ -55,7 +55,11 @@ export function renderTablesFloorGrid(tables, activeFilter = 'ALL', orders = [],
   const allRes = Array.isArray(reservations) && reservations.length ? reservations : (window.__reservationsList || []);
   const allUsers = Array.isArray(window.__usersList) ? window.__usersList : [];
 
-  const baseUrl = window.location.origin.includes('http') ? window.location.origin : 'http://localhost:3000';
+  const isLocalHost = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+  const baseUrl = (isLocalHost && window.__lanBaseUrl)
+    ? window.__lanBaseUrl
+    : (window.location.origin.includes('http') ? window.location.origin : 'http://localhost:3000');
+  const apiOrigin = window.location.origin.includes('http') ? window.location.origin : 'http://localhost:3000';
 
   return `
     <div class="orders-grid tables-card-grid">
@@ -139,7 +143,7 @@ export function renderTablesFloorGrid(tables, activeFilter = 'ALL', orders = [],
 
         const qrCodeString = table.qrCode || `TABLE_${table.tableNumber}`;
         const targetUrl = `${baseUrl}/customer/order.html?qr=${encodeURIComponent(qrCodeString)}&table=${table.tableNumber}&tableId=${table.id}`;
-        const qrImageSrc = `https://api.qrserver.com/v1/create-qr-code/?size=350x350&data=${encodeURIComponent(targetUrl)}`;
+        const qrImageSrc = `${apiOrigin}/api/system/qr?size=350&data=${encodeURIComponent(targetUrl)}`;
 
         const orderItems = activeOrder?.OrderItems || [];
         const itemsCount = orderItems.reduce((acc, item) => acc + (item.quantity || 1), 0);

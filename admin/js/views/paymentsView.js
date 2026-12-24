@@ -19,10 +19,12 @@ export function renderPaymentsGrid(records, activeFilter = 'ALL', tables = []) {
   if (activeFilter && activeFilter !== 'ALL') {
     filtered = records.filter(p => {
       const status = String(p.status || '').toUpperCase();
-      const method = String(p.paymentMethod || '').toUpperCase();
+      const category = classifyPaymentMethod(p);
       if (activeFilter === 'SUCCESS') return status === 'SUCCESS';
-      if (activeFilter === 'CASH') return method === 'CASH';
-      if (activeFilter === 'ONLINE') return ['PAYOS', 'TRANSFER', 'BANKING', 'VNPAY', 'MOMO'].includes(method);
+      if (activeFilter === 'CASH') return category === 'CASH';
+      if (activeFilter === 'PAYOS') return category === 'PAYOS';
+      if (activeFilter === 'QR_TRANSFER') return category === 'QR_TRANSFER';
+      if (activeFilter === 'ONLINE') return category === 'PAYOS' || category === 'QR_TRANSFER';
       return true;
     });
   }
@@ -48,20 +50,19 @@ export function renderPaymentsGrid(records, activeFilter = 'ALL', tables = []) {
         const items = order.OrderItems || [];
         const itemsCount = items.reduce((acc, item) => acc + (item.quantity || 1), 0);
 
-        // Trích xuất mã PayOS từ order.note hoặc transactionCode
-        const matchNote = order.note?.match(/\[PAYOS:(\d+)\]/);
-        const matchTxn = payment.transactionCode?.match(/PAYOS-(\d+)/);
-        const payosOrderCode = matchNote ? matchNote[1] : (matchTxn ? matchTxn[1] : null);
-        const isPayOS = isPayOSOrTransfer(rawMethod, payosOrderCode);
+        // Trích xuất mã PayOS từ transactionCode hoặc order.note (chỉ dùng cho giao dịch không phải tiền mặt)
+        const category = classifyPaymentMethod(payment);
+        const payosOrderCode = category === 'CASH' ? null : extractPayOSCode(payment);
+        const isPayOS = category === 'PAYOS';
 
         // Badge Phương thức thanh toán
         let methodBadgeHtml = '';
-        if (rawMethod === 'PAYOS' || isPayOS) {
+        if (category === 'PAYOS') {
           methodBadgeHtml = `<span class="badge-inline" style="background: linear-gradient(135deg, #0284c7, #2563eb); color: #ffffff; font-weight: 800; padding: 0.35rem 0.75rem; border-radius: 10px; font-size: 0.78rem; box-shadow: 0 2px 8px rgba(37,99,235,0.22);"><i class="fa-solid fa-qrcode"></i> PayOS / VietQR</span>`;
-        } else if (rawMethod === 'TRANSFER' || rawMethod === 'BANKING') {
-          methodBadgeHtml = `<span class="badge-inline" style="background: linear-gradient(135deg, #0d9488, #059669); color: #ffffff; font-weight: 800; padding: 0.35rem 0.75rem; border-radius: 10px; font-size: 0.78rem;"><i class="fa-solid fa-building-columns"></i> Chuyển khoản</span>`;
         } else if (rawMethod === 'MOMO') {
           methodBadgeHtml = `<span class="badge-inline" style="background: linear-gradient(135deg, #d946ef, #c026d3); color: #ffffff; font-weight: 800; padding: 0.35rem 0.75rem; border-radius: 10px; font-size: 0.78rem;"><i class="fa-solid fa-wallet"></i> MoMo</span>`;
+        } else if (category === 'QR_TRANSFER') {
+          methodBadgeHtml = `<span class="badge-inline" style="background: linear-gradient(135deg, #0d9488, #059669); color: #ffffff; font-weight: 800; padding: 0.35rem 0.75rem; border-radius: 10px; font-size: 0.78rem;"><i class="fa-solid fa-building-columns"></i> Chuyển khoản / QR</span>`;
         } else {
           methodBadgeHtml = `<span class="badge-inline" style="background: linear-gradient(135deg, #16a34a, #15803d); color: #ffffff; font-weight: 800; padding: 0.35rem 0.75rem; border-radius: 10px; font-size: 0.78rem;"><i class="fa-solid fa-money-bill-wave"></i> Tiền mặt</span>`;
         }
@@ -174,7 +175,23 @@ export function renderPaymentsGrid(records, activeFilter = 'ALL', tables = []) {
   `;
 }
 
-function isPayOSOrTransfer(method, payosCode) {
-  const m = String(method || '').toUpperCase();
-  return m === 'PAYOS' || m === 'TRANSFER' || !!payosCode;
+export function extractPayOSCode(payment) {
+  const txnMatches = String(payment?.transactionCode || '').match(/PAYOS-(\d+)/);
+  if (txnMatches) return txnMatches[1];
+  const noteMatches = String(payment?.Order?.note || '').match(/\[PAYOS:(\d+)\]/g);
+  if (noteMatches && noteMatches.length) {
+    return noteMatches[noteMatches.length - 1].replace(/\D/g, '');
+  }
+  return null;
+}
+
+export function classifyPaymentMethod(payment) {
+  const m = String(payment?.paymentMethod || 'CASH').trim().toUpperCase();
+  if (m === 'CASH') return 'CASH';
+  const payosCode = extractPayOSCode(payment);
+  if (m === 'PAYOS' || m === 'VIETQR') return 'PAYOS';
+  if (['BANK_TRANSFER', 'TRANSFER', 'BANKING', 'QR', 'QR_TRANSFER', 'VNPAY', 'MOMO'].includes(m)) {
+    return payosCode ? 'PAYOS' : 'QR_TRANSFER';
+  }
+  return payosCode ? 'PAYOS' : 'CASH';
 }

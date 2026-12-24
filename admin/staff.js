@@ -32,7 +32,8 @@ let state = {
   checkoutVoucherDiscount: 0,
   checkoutVoucherCode: '',
   checkoutAmount: 0,
-  paymentTab: 'cash'
+  paymentTab: 'cash',
+  payosLinkReady: false
 };
 
 function notifyStaff(type, title, msg) {
@@ -341,7 +342,11 @@ function renderTablesGrid(tables) {
   const now = new Date();
   const allOrders = state.orders || [];
   const allRes = state.reservations || [];
-  const baseUrl = window.location.origin.includes('http') ? window.location.origin : 'http://localhost:3000';
+  const isLocalHost = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+  const baseUrl = (isLocalHost && window.__lanBaseUrl)
+    ? window.__lanBaseUrl
+    : (window.location.origin.includes('http') ? window.location.origin : 'http://localhost:3000');
+  const apiOrigin = window.location.origin.includes('http') ? window.location.origin : 'http://localhost:3000';
 
   container.innerHTML = list.map(table => {
     const st = String(table.calculatedStatus || table.status || 'AVAILABLE').toUpperCase();
@@ -421,7 +426,7 @@ function renderTablesGrid(tables) {
 
     const qrCodeString = table.qrCode || `TABLE_${table.tableNumber}`;
     const targetUrl = `${baseUrl}/customer/order.html?qr=${encodeURIComponent(qrCodeString)}&table=${table.tableNumber}&tableId=${table.id}`;
-    const qrImageSrc = `https://api.qrserver.com/v1/create-qr-code/?size=350x350&data=${encodeURIComponent(targetUrl)}`;
+    const qrImageSrc = `${apiOrigin}/api/system/qr?size=350&data=${encodeURIComponent(targetUrl)}`;
 
     const orderItems = activeOrder?.OrderItems || [];
     const itemsCount = orderItems.reduce((acc, item) => acc + (item.quantity || 1), 0);
@@ -620,23 +625,16 @@ function renderReservationsTable(records) {
         const resDate = new Date(res.reservationTime);
         const diffMins = !isNaN(resDate) ? (now - resDate) / 60000 : null;
 
-        const assignableTables = (state.tables || []).filter(t => ['AVAILABLE', 'BOOKED'].includes(String(t.status || '').toUpperCase()) || Number(t.id) === Number(res.table_id));
-        const tableSelectHtml = ['PENDING', 'CONFIRMED'].includes(status) && assignableTables.length > 0 ? `
-          <select class="table-quick-select" data-staff-res-table="${res.id}" style="flex:1; min-width:120px; font-weight:700; font-size:0.82rem; padding:0.35rem 0.5rem">
-            ${assignableTables.map(t => `<option value="${t.id}" ${Number(t.id) === Number(res.table_id) ? 'selected' : ''}>Bàn #${t.tableNumber} (${t.capacity || 4} chỗ)</option>`).join('')}
-          </select>
-        ` : '';
-
         let confirmBtnHtml = '';
         let checkinBtnHtml = '';
         let cancelBtnHtml = '';
 
+        // Tách bạch trạng thái: PENDING chỉ Duyệt/Hủy -> CONFIRMED mới Nhận bàn (đúng bàn khách đặt)
         if (status === 'PENDING') {
-          confirmBtnHtml = `<button class="btn btn-primary btn-small res-action-btn" data-action="confirm-reservation" data-id="${res.id}" title="Xác nhận đơn đặt bàn"><i class="fa-solid fa-check"></i> Duyệt</button>`;
-          checkinBtnHtml = `<button class="btn btn-primary btn-small res-action-btn" style="background:#16a34a" data-action="checkin-reservation" data-id="${res.id}" title="Nhận bàn cho khách"><i class="fa-solid fa-user-check"></i> Nhận bàn</button>`;
+          confirmBtnHtml = `<button class="btn btn-primary btn-small res-action-btn" data-action="confirm-reservation" data-id="${res.id}" title="Duyệt đặt bàn (Đặt trước)"><i class="fa-solid fa-check"></i> Duyệt đặt bàn</button>`;
           cancelBtnHtml = `<button class="btn btn-danger btn-small res-action-btn" data-action="cancel-reservation" data-id="${res.id}" title="Hủy lịch đặt bàn"><i class="fa-solid fa-xmark"></i> Hủy</button>`;
         } else if (status === 'CONFIRMED') {
-          checkinBtnHtml = `<button class="btn btn-primary btn-small res-action-btn" style="background:#16a34a" data-action="checkin-reservation" data-id="${res.id}" title="Nhận bàn cho khách"><i class="fa-solid fa-user-check"></i> Nhận bàn</button>`;
+          checkinBtnHtml = `<button class="btn btn-primary btn-small res-action-btn" style="background:#16a34a" data-action="checkin-reservation" data-id="${res.id}" title="Nhận bàn cho khách"><i class="fa-solid fa-user-check"></i> Nhận bàn #${tableNumber}</button>`;
           cancelBtnHtml = `<button class="btn btn-danger btn-small res-action-btn" data-action="cancel-reservation" data-id="${res.id}" title="Hủy lịch đặt bàn"><i class="fa-solid fa-xmark"></i> Hủy</button>`;
         }
 
@@ -669,7 +667,6 @@ function renderReservationsTable(records) {
             ${res.note ? `<div class="res-note-box"><i class="fa-solid fa-quote-left"></i><span>"${escapeHtml(res.note)}"</span></div>` : ''}
 
             <div class="row-actions" style="margin-top:auto; display:flex; gap:0.5rem; flex-wrap:wrap; justify-content:flex-end; align-items:center">
-              ${tableSelectHtml}
               ${confirmBtnHtml}
               ${checkinBtnHtml}
               ${cancelBtnHtml}
@@ -751,12 +748,14 @@ function renderReservationsTable(records) {
   }
 }
 
-// 4. Tích điểm & Quản lý điểm khách hàng
+// 4. Tích điểm & Quản lý điểm khách hàng (chỉ hiển thị tài khoản CUSTOMER, không hiển thị nhân sự nội bộ)
 function renderVipUsers(users) {
   const container = document.querySelector('#vip-users-list') || document.querySelector('#staff-vip-users-list');
   if (!container) return;
 
-  const list = Array.isArray(users) ? users : [];
+  const list = (Array.isArray(users) ? users : []).filter(u =>
+    String(u.role || 'CUSTOMER').toUpperCase() === 'CUSTOMER'
+  );
   const query = (state.userSearchQuery || '').trim().toLowerCase();
 
   let filtered = list;
@@ -796,7 +795,7 @@ function renderVipUsers(users) {
             </div>
             <div>
               <strong style="display:block; color:#0f172a; font-size:0.95rem">${escapeHtml(user.fullName || user.username)}</strong>
-              ${user.fullName && user.username ? `<span style="font-size:0.75rem; color:#94a3b8">@${escapeHtml(user.username)}</span>` : ''}
+              <span style="font-size:0.75rem; color:#94a3b8">${user.tier ? `Hạng ${escapeHtml(user.tier)}` : 'CUSTOMER'}${user.username ? ` • @${escapeHtml(user.username)}` : ''}</span>
             </div>
           </div>
         </td>
@@ -808,14 +807,9 @@ function renderVipUsers(users) {
           ${escapeHtml(user.email || '-')}
         </td>
         <td style="padding:0.75rem 1rem">
-          <div style="display:inline-flex; align-items:center; gap:0.4rem">
-            <button class="btn btn-secondary btn-small" data-action="open-point-modal" data-type="add" data-id="${user.id}" data-name="${escapeHtml(user.fullName || user.username)}" data-phone="${escapeHtml(user.phone || '')}" data-current="${points}" title="Mở hộp thoại cộng điểm" style="font-weight:700; padding:0.35rem 0.65rem; font-size:0.82rem; color:#15803d; background:#dcfce7; border-color:#bbf7d0">
-              <i class="fa-solid fa-plus"></i> Cộng điểm
-            </button>
-            <button class="btn btn-secondary btn-small" data-action="open-point-modal" data-type="deduct" data-id="${user.id}" data-name="${escapeHtml(user.fullName || user.username)}" data-phone="${escapeHtml(user.phone || '')}" data-current="${points}" title="Mở hộp thoại trừ điểm" style="font-weight:700; padding:0.35rem 0.65rem; font-size:0.82rem; color:#b91c1c; background:#fee2e2; border-color:#fecaca" ${points <= 0 ? 'disabled style="opacity:0.4; cursor:not-allowed"' : ''}>
-              <i class="fa-solid fa-minus"></i> Trừ điểm
-            </button>
-          </div>
+          <button class="btn btn-secondary btn-small" data-action="open-point-modal" data-type="add" data-id="${user.id}" data-name="${escapeHtml(user.fullName || user.username)}" data-phone="${escapeHtml(user.phone || '')}" data-current="${points}" title="Cộng điểm thưởng cho khách" style="font-weight:700; padding:0.35rem 0.75rem; font-size:0.82rem; color:#15803d; background:#dcfce7; border-color:#bbf7d0">
+            <i class="fa-solid fa-plus"></i> Cộng điểm
+          </button>
         </td>
         <td style="padding:1rem; text-align:right">
           <span style="display:inline-flex; align-items:center; gap:0.35rem; background:#eff6ff; border:1px solid #bfdbfe; color:#004ac6; padding:0.35rem 0.85rem; border-radius:999px; font-weight:800; font-size:0.95rem">
@@ -905,6 +899,38 @@ function renderMetrics(orders, tables, reservations) {
   if (document.querySelector('#metric-serving')) document.querySelector('#metric-serving').textContent = formatNumber(serving);
   if (document.querySelector('#metric-cleaning')) document.querySelector('#metric-cleaning').textContent = formatNumber(cleaning);
   if (document.querySelector('#metric-pay')) document.querySelector('#metric-pay').textContent = formatNumber(paidCount);
+}
+
+function openStaffNotificationsModal() {
+  const readyUnpaid = (state.orders || []).filter(o =>
+    String(o.status).toUpperCase() === 'READY' && String(o.paymentStatus).toUpperCase() !== 'PAID'
+  );
+  const pendingQr = (state.orders || []).filter(o =>
+    String(o.status).toUpperCase() !== 'CANCELLED' &&
+    String(o.paymentStatus).toUpperCase() !== 'PAID' &&
+    (o.OrderItems || []).some(i => String(i.status || '').toUpperCase() === 'PENDING_APPROVAL')
+  );
+  const payNotis = Array.isArray(state.cashierNotifications) ? state.cashierNotifications : [];
+
+  const sections = [];
+  if (payNotis.length) {
+    sections.push(`💳 Yêu cầu thanh toán từ bàn (${payNotis.length}):\n` + payNotis.map(n => `• ${n.title}: ${n.content}`).join('\n'));
+  }
+  if (pendingQr.length) {
+    sections.push(`📋 Đơn khách tự gọi QR chờ duyệt (${pendingQr.length}):\n` + pendingQr.map(o => `• Đơn #${o.id} (${getOrderTableInfo(o, state.tables).label})`).join('\n'));
+  }
+  if (readyUnpaid.length) {
+    sections.push(`🔔 Đơn Bếp làm xong chờ thu tiền (${readyUnpaid.length}):\n` + readyUnpaid.map(o => `• Đơn #${o.id} (${getOrderTableInfo(o, state.tables).label}) — ${formatCurrency(o.finalPrice ?? o.totalPrice)}`).join('\n'));
+  }
+
+  window.uiConfirm({
+    title: '🔔 Trung tâm Thông báo Thu Ngân',
+    message: sections.length ? sections.join('\n\n') : '✅ Hiện không có thông báo chờ xử lý nào.',
+    confirmText: 'Đóng',
+    cancelText: 'Làm mới'
+  }).then(confirmed => {
+    if (!confirmed) bootstrap();
+  });
 }
 
 // Render Thông báo riêng cho bộ phận Thu ngân (Món đã nấu xong READY & Khách yêu cầu thanh toán)
@@ -1045,6 +1071,9 @@ function syncPaymentModalPricingUI() {
   if (document.querySelector('#payment-modal-voucher-disc')) {
     document.querySelector('#payment-modal-voucher-disc').textContent = `-${formatCurrency(state.checkoutVoucherDiscount)}`;
   }
+  if (document.querySelector('#payment-modal-vat')) {
+    document.querySelector('#payment-modal-vat').textContent = `+${formatCurrency(state.checkoutVat || 0)}`;
+  }
   if (document.querySelector('#payment-modal-amount')) {
     document.querySelector('#payment-modal-amount').textContent = formatCurrency(state.checkoutAmount);
   }
@@ -1060,9 +1089,12 @@ async function applyPaymentModalVoucher(codeRaw) {
   if (!cleanCode) {
     state.checkoutVoucherCode = '';
     state.checkoutVoucherDiscount = 0;
-    state.checkoutAmount = Math.max(0, state.checkoutSubtotal - state.checkoutTierDiscount);
+    const taxable = Math.max(0, state.checkoutSubtotal - state.checkoutTierDiscount);
+    state.checkoutVat = Math.round(taxable * 0.08);
+    state.checkoutAmount = taxable + state.checkoutVat;
     if (feedback) { feedback.textContent = 'Đã bỏ áp mã Voucher.'; feedback.style.color = '#64748b'; }
     syncPaymentModalPricingUI();
+    if (state.paymentTab === 'payos') initPayOSCheckout(state.checkoutOrderId);
     return;
   }
 
@@ -1080,21 +1112,27 @@ async function applyPaymentModalVoucher(codeRaw) {
     state.checkoutVoucherCode = cleanCode;
     state.checkoutTierDiscount = Number(res.tierDiscount || 0);
     state.checkoutVoucherDiscount = Number(res.voucherDiscount || 0);
-    state.checkoutAmount = Number(res.finalPrice ?? Math.max(0, state.checkoutSubtotal - state.checkoutTierDiscount - state.checkoutVoucherDiscount));
+    const taxable = Math.max(0, state.checkoutSubtotal - state.checkoutTierDiscount - state.checkoutVoucherDiscount);
+    state.checkoutVat = Number(res.vatAmount ?? Math.round(taxable * 0.08));
+    state.checkoutAmount = Number(res.finalPrice ?? (taxable + state.checkoutVat));
     if (feedback) {
       feedback.textContent = `✅ Đã áp dụng ${cleanCode}: giảm ${formatCurrency(state.checkoutVoucherDiscount)}`;
       feedback.style.color = '#15803d';
     }
     syncPaymentModalPricingUI();
+    if (state.paymentTab === 'payos') initPayOSCheckout(state.checkoutOrderId);
   } catch (err) {
     state.checkoutVoucherCode = '';
     state.checkoutVoucherDiscount = 0;
-    state.checkoutAmount = Math.max(0, state.checkoutSubtotal - state.checkoutTierDiscount);
+    const taxable = Math.max(0, state.checkoutSubtotal - state.checkoutTierDiscount);
+    state.checkoutVat = Math.round(taxable * 0.08);
+    state.checkoutAmount = taxable + state.checkoutVat;
     if (feedback) {
       feedback.textContent = `❌ ${err.message || 'Mã Voucher không hợp lệ'}`;
       feedback.style.color = '#dc2626';
     }
     syncPaymentModalPricingUI();
+    if (state.paymentTab === 'payos') initPayOSCheckout(state.checkoutOrderId);
   }
 }
 
@@ -1118,12 +1156,16 @@ function openCheckoutModal(orderId, tableNumber, customerName, amount, itemsCoun
   const tierDisc = orderObj?.User ? Math.round(subtotal * (tierRates[userTier] || 0)) : 0;
   const existingTotalDisc = Number(orderObj?.discountAmount || 0);
   const existingVoucherDisc = Math.max(0, existingTotalDisc - tierDisc);
+  const taxable = Math.max(0, subtotal - existingTotalDisc);
+  const savedVat = Number(orderObj?.vatAmount || 0);
+  const vatAmount = savedVat > 0 ? savedVat : Math.round(taxable * 0.08);
 
   state.checkoutSubtotal = subtotal;
   state.checkoutTierDiscount = tierDisc;
   state.checkoutVoucherDiscount = existingVoucherDisc;
   state.checkoutVoucherCode = orderObj?.voucherCode || '';
-  state.checkoutAmount = Number(orderObj?.finalPrice ?? Math.max(0, subtotal - existingTotalDisc));
+  state.checkoutVat = vatAmount;
+  state.checkoutAmount = taxable + vatAmount;
 
   if (document.querySelector('#payment-modal-title')) document.querySelector('#payment-modal-title').textContent = `💳 Thanh toán Đơn hàng #${orderId}`;
   if (document.querySelector('#payment-modal-sub')) document.querySelector('#payment-modal-sub').textContent = `Vị trí: ${tableNumber ? 'Bàn #' + tableNumber : 'Mang đi'} • Khách hàng: ${customerName}`;
@@ -1185,39 +1227,60 @@ async function initPayOSCheckout(orderId) {
   const statusTxt = document.querySelector('#payos-qr-status');
   const codeTxt = document.querySelector('#payos-order-code');
   const webBtn = document.querySelector('#btn-open-payos-url');
+  const checkBtn = document.querySelector('#btn-check-payos-status');
+  const apiOrigin = window.location.origin.includes('http') ? window.location.origin : 'http://localhost:3000';
+  state.payosLinkReady = false;
 
-  if (statusTxt) statusTxt.textContent = '⏳ Đang kết nối liên kết thanh toán PayOS Backend...';
+  if (statusTxt) statusTxt.textContent = '⏳ Đang tạo mã QR chuyển khoản...';
 
   try {
     const res = await api('/api/payos/create-payment-link', {
       method: 'POST',
-      body: JSON.stringify({ orderId: Number(orderId) })
+      body: JSON.stringify({
+        orderId: Number(orderId),
+        voucherCode: state.checkoutVoucherCode || undefined
+      })
     });
 
     let qrUrl = '';
     if (res.qrCode && (res.qrCode.startsWith('http://') || res.qrCode.startsWith('https://') || res.qrCode.startsWith('data:image'))) {
       qrUrl = res.qrCode;
     } else if (res.qrCode) {
-      qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(res.qrCode)}`;
+      qrUrl = `${apiOrigin}/api/system/qr?size=300&data=${encodeURIComponent(res.qrCode)}`;
     } else if (res.checkoutUrl) {
-      qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(res.checkoutUrl)}`;
+      qrUrl = `${apiOrigin}/api/system/qr?size=300&data=${encodeURIComponent(res.checkoutUrl)}`;
     } else {
-      qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(`PayOS-DH${orderId}`)}`;
+      qrUrl = `${apiOrigin}/api/system/qr?size=300&data=${encodeURIComponent(`PayOS-DH${orderId}`)}`;
     }
 
+    const isDirectVietQR = res.provider === 'VIETQR_DIRECT';
+    state.payosLinkReady = !isDirectVietQR;
     if (qrImg) qrImg.src = qrUrl;
-    if (statusTxt) statusTxt.textContent = `🟢 Mã QR PayOS đã sẵn sàng (Số HĐ: ${res.orderCode || orderId})`;
-    if (codeTxt) codeTxt.textContent = `PAYOS-CODE: ${res.orderCode || orderId}`;
-    if (webBtn && res.checkoutUrl) {
-      webBtn.href = res.checkoutUrl;
-      webBtn.style.display = 'inline-flex';
+    if (isDirectVietQR) {
+      if (statusTxt) statusTxt.textContent = `🟢 Mã VietQR ${res.bankName || 'Vietcombank'} đã sẵn sàng (${formatCurrency(res.amount ?? state.checkoutAmount)}) — Đối chiếu app ngân hàng rồi bấm Xác Nhận`;
+      if (codeTxt) codeTxt.textContent = `${res.bankName || 'Vietcombank'} • STK: ${res.accountNo || ''} • ${res.accountName || ''} • ND: ${res.description || ''}`;
+      if (webBtn) webBtn.style.display = 'none';
+      if (checkBtn) checkBtn.style.display = 'none';
+    } else {
+      if (statusTxt) statusTxt.textContent = `🟢 Mã QR PayOS đã sẵn sàng (${formatCurrency(res.amount ?? state.checkoutAmount)} • Mã: ${res.orderCode || orderId})`;
+      if (codeTxt) codeTxt.textContent = `PAYOS-CODE: ${res.orderCode || orderId}`;
+      if (webBtn && res.checkoutUrl) {
+        webBtn.href = res.checkoutUrl;
+        webBtn.style.display = 'inline-flex';
+      } else if (webBtn) {
+        webBtn.style.display = 'none';
+      }
+      if (checkBtn) checkBtn.style.display = 'inline-flex';
     }
   } catch (err) {
     console.warn('PayOS API info:', err);
-    const fallbackQr = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(`AppDatMon-DH${orderId}-Amount-${state.checkoutAmount}`)}`;
+    state.payosLinkReady = false;
+    const fallbackQr = `${apiOrigin}/api/system/qr?size=300&data=${encodeURIComponent(`AppDatMon-DH${orderId}-Amount-${state.checkoutAmount}`)}`;
     if (qrImg) qrImg.src = fallbackQr;
     if (statusTxt) statusTxt.textContent = `⚡ Mã QR Chuyển Khoản Trực Tiếp (DH #${orderId})`;
     if (codeTxt) codeTxt.textContent = `DH#${orderId} • ${formatCurrency(state.checkoutAmount)}`;
+    if (webBtn) webBtn.style.display = 'none';
+    if (checkBtn) checkBtn.style.display = 'none';
   }
 }
 
@@ -1315,6 +1378,12 @@ function bindGlobalActions() {
       return;
     }
 
+    // Click Bell Icon -> Mở hộp thoại Thông báo Thu ngân (Yêu cầu thanh toán, Đơn chờ duyệt QR, Món đã xong READY)
+    if (event.target.closest('.admin-noti-btn')) {
+      openStaffNotificationsModal();
+      return;
+    }
+
     // Dismiss Cashier Payment Request Notification
     const dismissNotiBtn = event.target.closest('[data-action="dismiss-cashier-noti"]');
     if (dismissNotiBtn) {
@@ -1404,19 +1473,19 @@ function bindGlobalActions() {
       return;
     }
 
-    // Confirm Bank Transfer Paid
+    // Confirm PayOS / QR Transfer Paid
     if (event.target.closest('#btn-confirm-transfer-paid')) {
       if (!state.checkoutOrderId) return;
       try {
         await api(`/api/orders/${state.checkoutOrderId}/pay`, {
           method: 'PUT',
           body: JSON.stringify({
-            paymentMethod: 'BANK_TRANSFER',
+            paymentMethod: state.payosLinkReady ? 'PAYOS' : 'QR_TRANSFER',
             voucherCode: state.checkoutVoucherCode || undefined
           })
         });
         if (document.querySelector('#staff-payment-modal')) document.querySelector('#staff-payment-modal').classList.add('hidden');
-        notifyStaff('success', 'Thanh toán chuyển khoản thành công', `Đơn hàng #${state.checkoutOrderId} đã hoàn tất!`);
+        notifyStaff('success', 'Thanh toán thành công', `Đơn hàng #${state.checkoutOrderId} đã xác nhận thanh toán ${state.payosLinkReady ? 'PayOS / VietQR' : 'Chuyển khoản QR'}!`);
         await bootstrap();
       } catch (err) {
         notifyStaff('danger', 'Lỗi chuyển khoản', err.message || 'Không thể xác nhận thanh toán chuyển khoản');
@@ -1424,12 +1493,12 @@ function bindGlobalActions() {
       return;
     }
 
-    // Check PayOS Status
+    // Check PayOS Status (đúng endpoint backend /api/payos/order-status/:orderId)
     if (event.target.closest('#btn-check-payos-status')) {
       if (!state.checkoutOrderId) return;
       try {
-        const statusRes = await api(`/api/payos/check-status/${state.checkoutOrderId}`);
-        notifyStaff(statusRes.status === 'PAID' ? 'success' : 'info', 'Trạng thái PayOS', `Kết quả: ${statusRes.status || 'Chưa nhận thanh toán'}`);
+        const statusRes = await api(`/api/payos/order-status/${state.checkoutOrderId}`);
+        notifyStaff(statusRes.status === 'PAID' ? 'success' : 'info', 'Trạng thái PayOS', statusRes.message || `Kết quả: ${statusRes.status || 'Chưa nhận thanh toán'}`);
         if (statusRes.status === 'PAID') {
           if (document.querySelector('#staff-payment-modal')) document.querySelector('#staff-payment-modal').classList.add('hidden');
           await bootstrap();
@@ -1452,7 +1521,8 @@ function bindGlobalActions() {
       const tableNumber = qrTableBtn.dataset.number || '1';
       const capacity = qrTableBtn.dataset.capacity || 4;
       const targetUrl = qrTableBtn.dataset.url || '';
-      const qrImg = qrTableBtn.dataset.img || `https://api.qrserver.com/v1/create-qr-code/?size=350x350&data=${encodeURIComponent(targetUrl)}`;
+      const apiOrigin = window.location.origin.includes('http') ? window.location.origin : 'http://localhost:3000';
+      const qrImg = qrTableBtn.dataset.img || `${apiOrigin}/api/system/qr?size=350&data=${encodeURIComponent(targetUrl)}`;
       const code = qrTableBtn.dataset.code || `TABLE_${tableNumber}`;
 
       let modal = document.querySelector('#table-qr-modal');
@@ -1802,9 +1872,9 @@ function bindGlobalActions() {
 
       const filteredRes = state.reservations.filter(r =>
         String(r.id).includes(q) ||
-        (r.User?.fullName || r.customerName || '').toLowerCase().includes(q) ||
-        (r.User?.phone || r.phone || '').includes(q) ||
-        String(r.RestaurantTable?.tableNumber || r.table_id || '').includes(q)
+        (r.User?.fullName || r.guestName || r.customerName || '').toLowerCase().includes(q) ||
+        (r.User?.phone || r.guestPhone || r.phone || '').includes(q) ||
+        String(r.RestaurantTable?.tableNumber || r.table?.tableNumber || r.table_id || '').includes(q)
       );
       renderReservationsTable(filteredRes);
 
@@ -1849,14 +1919,19 @@ function bindGlobalActions() {
 // Bootstrap Data Sync with Backend APIs
 async function bootstrap() {
   try {
-    const [orders, tables, users, reservations, cashierNotis, vouchers] = await Promise.all([
+    const [orders, tables, users, reservations, cashierNotis, vouchers, netInfo] = await Promise.all([
       api('/api/orders').catch(() => []),
       api('/api/tables').catch(() => []),
       api('/api/users').catch(() => []),
       api('/api/reservations').catch(() => []),
       api('/api/notifications/role/STAFF').catch(() => []),
-      api('/api/ops/vouchers').catch(() => [])
+      api('/api/ops/vouchers').catch(() => []),
+      api('/api/system/network-info').catch(() => null)
     ]);
+
+    if (netInfo && netInfo.lanHttpOrigin) {
+      window.__lanBaseUrl = netInfo.lanHttpOrigin;
+    }
 
     state.orders = Array.isArray(orders) ? orders : [];
     state.tables = Array.isArray(tables) ? tables : [];
@@ -1864,6 +1939,26 @@ async function bootstrap() {
     state.reservations = Array.isArray(reservations) ? reservations : [];
     state.cashierNotifications = Array.isArray(cashierNotis) ? cashierNotis : [];
     state.vouchers = Array.isArray(vouchers) ? vouchers : [];
+
+    // Cập nhật số badge đỏ trên icon chuông thông báo Thu ngân
+    const bellBadge = document.querySelector('.admin-noti-btn .noti-badge');
+    const bellBtn = document.querySelector('.admin-noti-btn');
+    const readyUnpaidCnt = state.orders.filter(o => String(o.status).toUpperCase() === 'READY' && String(o.paymentStatus).toUpperCase() !== 'PAID').length;
+    const pendingQrCnt = state.orders.filter(o => String(o.status).toUpperCase() !== 'CANCELLED' && String(o.paymentStatus).toUpperCase() !== 'PAID' && (o.OrderItems || []).some(i => String(i.status || '').toUpperCase() === 'PENDING_APPROVAL')).length;
+    const totalStaffAlerts = state.cashierNotifications.length + readyUnpaidCnt + pendingQrCnt;
+    if (bellBtn) bellBtn.style.cursor = 'pointer';
+    if (bellBadge) {
+      bellBadge.style.display = totalStaffAlerts > 0 ? 'flex' : 'none';
+      bellBadge.style.alignItems = 'center';
+      bellBadge.style.justifyContent = 'center';
+      bellBadge.style.minWidth = '18px';
+      bellBadge.style.height = '18px';
+      bellBadge.style.padding = '0 4px';
+      bellBadge.style.fontSize = '0.68rem';
+      bellBadge.style.fontWeight = '800';
+      bellBadge.style.color = '#fff';
+      bellBadge.textContent = totalStaffAlerts > 0 ? (totalStaffAlerts > 99 ? '99+' : String(totalStaffAlerts)) : '';
+    }
 
     renderCashierAlerts();
     renderMetrics(state.orders, state.tables, state.reservations);

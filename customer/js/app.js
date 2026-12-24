@@ -525,23 +525,36 @@ function setupMobileNav() {
         ACTIVE TAB HIGHLIGHT & SMOOTH TRANSITION
 ==================================================*/
 function highlightActiveNavLink() {
-    const nav = document.getElementById("mainNav") || document.querySelector(".header nav");
-    if (!nav) return;
+    const navs = [
+        document.getElementById("mainNav") || document.querySelector(".header nav"),
+        document.getElementById("mobileQuickNav")
+    ].filter(Boolean);
+    if (!navs.length) return;
 
     const pathFile = (window.location.pathname.split("/").pop() || "index.html").toLowerCase();
-    const links = nav.querySelectorAll("a");
-    links.forEach(a => {
-        a.classList.remove("nav-active");
-        a.removeAttribute("aria-current");
-        const href = (a.getAttribute("href") || "").toLowerCase();
-        if (pathFile === "order.html" && a.id === "qrNavLink") {
-            a.classList.add("nav-active");
-            a.setAttribute("aria-current", "page");
-        } else if (href && href !== "#" && (href === pathFile || (pathFile === "" && href === "index.html"))) {
-            a.classList.add("nav-active");
-            a.setAttribute("aria-current", "page");
-        }
+    navs.forEach(nav => {
+        const links = nav.querySelectorAll("a");
+        links.forEach(a => {
+            a.classList.remove("nav-active");
+            a.removeAttribute("aria-current");
+            const href = (a.getAttribute("href") || "").toLowerCase().split("#")[0];
+            if (pathFile === "order.html" && (a.id === "qrNavLink" || a.id === "mobileQrQuickLink")) {
+                a.classList.add("nav-active");
+                a.setAttribute("aria-current", "page");
+            } else if (href && href !== "#" && (href === pathFile || (pathFile === "" && href === "index.html"))) {
+                a.classList.add("nav-active");
+                a.setAttribute("aria-current", "page");
+            }
+        });
     });
+
+    // Tự động cuộn tab đang mở vào giữa thanh điều hướng nhanh trên Mobile
+    const activeQuick = document.querySelector("#mobileQuickNav a.nav-active");
+    if (activeQuick && typeof activeQuick.scrollIntoView === "function") {
+        setTimeout(() => {
+            activeQuick.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+        }, 60);
+    }
 }
 
 /*==================================================
@@ -552,13 +565,13 @@ document.addEventListener("click", function (e) {
 
     /* HEADER / FOOTER / INDEX - QUÉT QR */
 
-    const qrTrigger = e.target.closest("#qrNavLink, #openQrBtn, #footerQrLink");
+    const qrTrigger = e.target.closest("#qrNavLink, #mobileQrQuickLink, #openQrBtn, #footerQrLink");
     if (qrTrigger) {
         e.preventDefault();
-        // Nếu đang ở trang khác không phải order.html và bấm mục "Quét QR" trên header,
+        // Nếu đang ở trang khác không phải order.html và bấm mục "Quét QR" trên header/quick-nav,
         // hoặc trang hiện tại không nhúng #qrModal -> chuyển thẳng sang order.html#open-qr để bật khung quét ngay
         const isOrderPage = window.location.pathname.toLowerCase().endsWith("order.html");
-        const isHeaderNavQr = qrTrigger.id === "qrNavLink";
+        const isHeaderNavQr = qrTrigger.id === "qrNavLink" || qrTrigger.id === "mobileQrQuickLink";
         if ((isHeaderNavQr && !isOrderPage) || typeof openQrScanner !== "function" || !document.getElementById("qrModal")) {
             window.location.href = "order.html#open-qr";
             return;
@@ -716,7 +729,7 @@ async function loadHeaderPoints() {
                 width: 56px; height: 56px; border-radius: 50%;
                 background: linear-gradient(135deg, var(--accent, #d62828), var(--accent-light, #ff595e));
                 color: #fff; border: 2px solid rgba(255,255,255,.2);
-                font-size: 24px; cursor: pointer;
+                font-size: 24px; cursor: pointer; touch-action: manipulation;
                 box-shadow: 0 8px 24px rgba(214, 40, 40, .42);
                 display: flex; align-items: center; justify-content: center;
                 transition: transform .2s ease, box-shadow .2s ease;
@@ -726,58 +739,59 @@ async function loadHeaderPoints() {
                 box-shadow: 0 12px 28px rgba(214, 40, 40, .55);
             }
             #cbw-panel {
-                position: fixed; right: 18px; bottom: 84px; z-index: 9999;
-                width: min(355px, calc(100vw - 24px));
-                max-height: min(500px, calc(100dvh - 104px));
+                position: fixed; right: 18px; bottom: 84px; z-index: 10000;
+                width: min(375px, calc(100vw - 24px));
+                height: min(520px, calc(100dvh - 104px));
+                max-height: calc(100dvh - 20px);
                 display: none; flex-direction: column;
                 background: var(--panel, #18181b);
                 border: 1px solid var(--line, #34343a);
-                border-radius: 16px; overflow: hidden;
-                box-shadow: 0 16px 42px rgba(0,0,0,.55);
+                border-radius: 18px; overflow: hidden;
+                box-shadow: 0 18px 46px rgba(0,0,0,.6);
                 font-family: inherit;
+                overscroll-behavior: contain;
             }
             #cbw-panel.open { display: flex; }
             #cbw-header {
                 background: linear-gradient(135deg, var(--accent, #d62828), #b91c1c);
-                color: #fff; padding: 10px 12px; flex-shrink: 0;
+                color: #fff; padding: 11px 13px; flex-shrink: 0;
                 display: flex; align-items: center; justify-content: space-between;
-                font-weight: 600; font-size: 13.5px; gap: 6px;
+                font-weight: 700; font-size: 14px; gap: 6px;
             }
-            #cbw-header-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
-            #cbw-header-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+            #cbw-header-title { display: flex; align-items: center; gap: 7px; min-width: 0; }
+            #cbw-header-actions { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
             #cbw-badge {
-                font-size: 10px; font-weight: 700; padding: 2px 6px;
+                font-size: 10px; font-weight: 700; padding: 2px 7px;
                 border-radius: 99px; background: rgba(255,255,255,.22);
             }
             #cbw-clear, #cbw-close {
-                background: rgba(255,255,255,.12); border: none; color: #fff;
-                border-radius: 8px; cursor: pointer; line-height: 1;
-                padding: 5px 8px; font-size: 13px;
+                background: rgba(255,255,255,.14); border: none; color: #fff;
+                border-radius: 8px; cursor: pointer; line-height: 1; touch-action: manipulation;
+                padding: 6px 9px; font-size: 13px;
             }
-            #cbw-close { font-size: 17px; padding: 3px 8px; }
-            #cbw-clear:hover, #cbw-close:hover { background: rgba(255,255,255,.25); }
+            #cbw-close { font-size: 18px; padding: 4px 9px; }
+            #cbw-clear:hover, #cbw-close:hover { background: rgba(255,255,255,.28); }
             #cbw-quick {
-                display: flex; flex-wrap: wrap; gap: 5px; flex-shrink: 0;
-                padding: 7px 10px; border-bottom: 1px solid var(--line, #34343a);
-                background: rgba(255,255,255,.02);
+                display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 6px; flex-shrink: 0;
+                padding: 8px 10px; border-bottom: 1px solid var(--line, #34343a);
+                background: rgba(255,255,255,.025);
+                -webkit-overflow-scrolling: touch; scrollbar-width: none;
             }
+            #cbw-quick::-webkit-scrollbar { display: none; }
             .cbw-chip {
-                font-size: 11px; padding: 4px 8px; border-radius: 99px;
-                background: var(--panel-soft, #222225); color: #e4e4e7;
-                border: 1px solid var(--line, #34343a); cursor: pointer;
-                transition: .2s;
+                font-size: 12px; padding: 6px 10px; border-radius: 99px; white-space: nowrap; flex-shrink: 0;
+                background: var(--panel-soft, #222225); color: #e4e4e7; touch-action: manipulation;
+                border: 1px solid var(--line, #34343a); cursor: pointer; transition: .2s;
             }
-            .cbw-chip:hover {
-                border-color: var(--accent, #d62828);
-                color: #fff;
-            }
+            .cbw-chip:hover { border-color: var(--accent, #d62828); color: #fff; }
             #cbw-messages {
-                flex: 1 1 auto; overflow-y: auto; padding: 10px 12px; display: flex;
-                flex-direction: column; gap: 8px; min-height: 110px;
+                flex: 1 1 auto; overflow-y: auto; padding: 12px; display: flex;
+                flex-direction: column; gap: 10px; min-height: 90px;
+                overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
             }
             .cbw-msg {
-                max-width: 88%; padding: 8px 11px; border-radius: 12px;
-                font-size: 13px; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
+                max-width: 90%; padding: 10px 13px; border-radius: 14px;
+                font-size: 13.5px; line-height: 1.58; white-space: pre-wrap; word-break: break-word;
             }
             .cbw-msg.user {
                 align-self: flex-end;
@@ -786,33 +800,51 @@ async function loadHeaderPoints() {
             }
             .cbw-msg.bot {
                 align-self: flex-start;
-                background: var(--panel-soft, #222225);
-                color: var(--text, #fff);
-                border: 1px solid rgba(255,255,255,.07);
+                background: var(--panel-soft, #232329);
+                color: var(--text, #f4f4f5);
+                border: 1px solid rgba(255,255,255,.09);
                 border-bottom-left-radius: 4px;
+            }
+            .cbw-msg.bot strong { color: #fde047; font-weight: 700; }
+            .cbw-step-badge {
+                display: inline-block; background: rgba(214,40,40,0.25); color: #fca5a5;
+                border: 1px solid rgba(214,40,40,0.45); border-radius: 6px;
+                padding: 1px 6px; font-weight: 700; font-size: 12px; margin-right: 4px;
             }
             .cbw-msg.typing { opacity: .75; font-style: italic; }
             #cbw-inputRow {
-                display: flex; align-items: center; gap: 6px; flex-shrink: 0;
-                padding: 8px 10px; border-top: 1px solid var(--line, #34343a);
+                display: flex; align-items: center; gap: 7px; flex-shrink: 0;
+                padding: 9px 10px; border-top: 1px solid var(--line, #34343a);
                 background: #141417;
+                padding-bottom: max(9px, env(safe-area-inset-bottom));
             }
+            /* font-size >= 16px ngăn iOS Safari & Mobile tự động zoom toàn trang khi chạm vào ô nhập */
             #cbw-input {
-                flex: 1; min-width: 0; border: 1px solid var(--line, #34343a); border-radius: 10px;
+                flex: 1; min-width: 0; border: 1px solid var(--line, #34343a); border-radius: 11px;
                 background: var(--panel-soft, #222225); color: var(--text, #fff);
-                padding: 8px 10px; font-size: 13px; outline: none;
+                padding: 9px 12px; font-size: 16px !important; line-height: 1.35; outline: none;
             }
             #cbw-input:focus { border-color: var(--accent, #d62828); }
             #cbw-send {
-                border: none; border-radius: 10px;
+                border: none; border-radius: 11px; touch-action: manipulation;
                 background: var(--gold, #f4b400); color: #111;
-                padding: 8px 12px; cursor: pointer; font-weight: 700; font-size: 13px;
+                padding: 10px 14px; cursor: pointer; font-weight: 800; font-size: 14px;
                 flex-shrink: 0;
             }
             #cbw-send:disabled { opacity: .5; cursor: not-allowed; }
+            @media (max-width: 640px) {
+                #cbw-button { right: 14px; bottom: 14px; width: 52px; height: 52px; }
+                #cbw-panel {
+                    left: 8px; right: 8px; bottom: 8px;
+                    width: auto; max-width: none;
+                    height: min(78dvh, 520px);
+                    max-height: calc(100dvh - 16px);
+                    border-radius: 16px;
+                }
+            }
             @media (max-height: 460px) {
                 #cbw-quick { display: none; }
-                #cbw-panel { bottom: 76px; max-height: calc(100dvh - 86px); }
+                #cbw-panel { bottom: 6px; max-height: calc(100dvh - 12px); }
             }
         `;
         document.head.appendChild(style);
@@ -842,6 +874,7 @@ async function loadHeaderPoints() {
                 </div>
             </div>
             <div id="cbw-quick">
+                <button type="button" class="cbw-chip" data-q="Hạng thành viên của tôi là gì và các mốc lên hạng như thế nào?">🏆 Hạng & Điểm</button>
                 <button type="button" class="cbw-chip" data-q="Thực đơn hôm nay có món gì ngon và giá bao nhiêu?">🍣 Thực đơn</button>
                 <button type="button" class="cbw-chip" data-q="Hướng dẫn tôi cách đặt bàn trực tuyến từng bước">📅 Cách đặt bàn</button>
                 <button type="button" class="cbw-chip" data-q="Hiện tại có mã giảm giá voucher nào không?">🎟️ Voucher</button>
@@ -849,7 +882,7 @@ async function loadHeaderPoints() {
             </div>
             <div id="cbw-messages" role="log" aria-live="polite" aria-relevant="additions"></div>
             <div id="cbw-inputRow">
-                <input id="cbw-input" type="text" aria-label="Nhập câu hỏi cho trợ lý AI FutureSuShi" placeholder="Hỏi về món ăn, cách đặt bàn, voucher..." />
+                <input id="cbw-input" type="text" enterkeyhint="send" autocomplete="off" aria-label="Nhập câu hỏi cho trợ lý AI FutureSuShi" placeholder="Hỏi về món ăn, hạng thẻ, đặt bàn..." />
                 <button type="button" id="cbw-send">Gửi</button>
             </div>
         `;
@@ -870,9 +903,13 @@ async function loadHeaderPoints() {
                 .replace(/>/g, '&gt;')
                 .replace(/"/g, '&quot;');
             return escaped
+                .replace(/^###\s+(.+)$/gm, '<div style="font-weight:800;color:#facc15;margin:4px 0 2px;">$1</div>')
+                .replace(/\*\*(Bước\s*\d+:?)\*\*/gi, '<span class="cbw-step-badge">$1</span>')
                 .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-                .replace(/`([^`]+)`/g, '<code style="background:rgba(255,255,255,.1);padding:1px 5px;border-radius:4px;">$1</code>')
-                .replace(/^\s*\*\s+/gm, '• ');
+                .replace(/\*(.+?)\*/g, '<em style="color:#cbd5e1;">$1</em>')
+                .replace(/`([^`]+)`/g, '<code style="background:rgba(255,255,255,.12);color:#fde047;padding:1px 6px;border-radius:5px;font-weight:700;">$1</code>')
+                .replace(/^\s*[-*]\s+/gm, '• ')
+                .replace(/^---+$/gm, '<hr style="border:0;border-top:1px solid rgba(255,255,255,.12);margin:6px 0;">');
         }
 
         function addMessage(role, text, extraClass = '') {
@@ -891,8 +928,8 @@ async function loadHeaderPoints() {
         function renderInitialMessages() {
             messagesBox.innerHTML = '';
             const currentUser = getCurrentUser();
-            const greetingName = currentUser?.fullName ? ` ${currentUser.fullName}` : '';
-            addMessage('bot', `Xin chào${greetingName}! Mình là trợ lý AI của FutureSuShi 🍣. Bạn cần xem thực đơn, hướng dẫn đặt bàn, kiểm tra bàn trống hay mã giảm giá?`);
+            const greetingName = currentUser?.fullName ? ` **${currentUser.fullName}**` : '';
+            addMessage('bot', `Xin chào${greetingName}! Mình là trợ lý AI của **FutureSuShi** 🍣.\nBạn muốn xem **Thực đơn**, **Hạng thành viên & Điểm**, **Hướng dẫn đặt bàn (08:00–21:00)** hay **Mã giảm giá Voucher**?`);
             history.forEach(item => {
                 if (item && item.role && item.text) {
                     addMessage(item.role === 'user' ? 'user' : 'bot', item.text);
@@ -901,6 +938,31 @@ async function loadHeaderPoints() {
         }
 
         renderInitialMessages();
+
+        // Đồng bộ kích thước khung chat với bàn phím ảo trên Mobile (VisualViewport API)
+        function syncChatbotViewport() {
+            if (!panel.classList.contains('open')) return;
+            const isMobile = window.innerWidth <= 640;
+            if (!isMobile || !window.visualViewport) {
+                panel.style.top = '';
+                panel.style.height = '';
+                panel.style.bottom = '';
+                return;
+            }
+            const vv = window.visualViewport;
+            const availH = Math.max(240, Math.floor(vv.height - 14));
+            const targetH = Math.min(520, availH);
+            const topPos = Math.max(6, Math.floor(vv.offsetTop + vv.height - targetH - 7));
+            panel.style.bottom = 'auto';
+            panel.style.top = `${topPos}px`;
+            panel.style.height = `${targetH}px`;
+            messagesBox.scrollTop = messagesBox.scrollHeight;
+        }
+
+        if (window.visualViewport) {
+            window.visualViewport.addEventListener('resize', syncChatbotViewport);
+            window.visualViewport.addEventListener('scroll', syncChatbotViewport);
+        }
 
         async function sendMessage(presetText) {
             const text = (typeof presetText === 'string' ? presetText : input.value).trim();
@@ -912,9 +974,13 @@ async function loadHeaderPoints() {
             const typingEl = addMessage('bot', 'Đang trả lời...', 'typing');
 
             try {
+                const token = localStorage.getItem(TOKEN_KEY);
+                const headers = { 'Content-Type': 'application/json' };
+                if (token) headers.Authorization = `Bearer ${token}`;
+
                 const res = await fetch(`${API_BASE}/api/chatbot/ask`, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers,
                     body: JSON.stringify({ message: text, history: history.slice(-8) })
                 });
                 const data = await res.json().catch(() => ({}));
@@ -926,10 +992,10 @@ async function loadHeaderPoints() {
                 saveHistory(history);
             } catch (err) {
                 typingEl.remove();
-                addMessage('bot', 'Có lỗi kết nối tới máy chủ, bạn vui lòng thử lại sau hoặc gọi Hotline 0901 234 567 nhé.');
+                addMessage('bot', 'Có lỗi kết nối tới máy chủ, bạn vui lòng thử lại sau hoặc gọi Hotline **0909 999 999** nhé.');
             } finally {
                 sendBtn.disabled = false;
-                input.focus();
+                if (window.innerWidth > 640) input.focus();
             }
         }
 
@@ -937,8 +1003,15 @@ async function loadHeaderPoints() {
             panel.classList.toggle('open', open);
             button.setAttribute('aria-expanded', String(open));
             if (open) {
+                if (window.innerWidth <= 640) button.style.display = 'none';
+                syncChatbotViewport();
                 messagesBox.scrollTop = messagesBox.scrollHeight;
-                input.focus();
+                if (window.innerWidth > 640) input.focus();
+            } else {
+                button.style.display = 'flex';
+                panel.style.top = '';
+                panel.style.height = '';
+                panel.style.bottom = '';
             }
         };
 

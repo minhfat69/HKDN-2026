@@ -13,3 +13,6 @@ output/
 # Environment variables
 .env
 *.env
+
+# Local self-signed SSL certificates for LAN HTTPS testing
+backend/certs/

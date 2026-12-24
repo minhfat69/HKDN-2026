@@ -291,3 +291,154 @@
         font-size: 11.5px;
     }
 }
+
+/*==================================================
+   MOBILE QUICK NAV STRIP (Đánh giá, Liên hệ, Giới thiệu luôn dễ thấy)
+==================================================*/
+.mobile-quick-nav {
+    display: none;
+}
+
+@media (max-width: 992px) {
+    .mobile-quick-nav {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        position: fixed;
+        top: 72px;
+        left: 0;
+        right: 0;
+        z-index: 997;
+        padding: 8px 14px;
+        background: rgba(16, 16, 20, 0.96);
+        backdrop-filter: blur(12px);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+    }
+
+    .mobile-quick-nav::-webkit-scrollbar {
+        display: none;
+    }
+
+    .mobile-quick-nav a {
+        flex-shrink: 0;
+        white-space: nowrap;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 7px 12px;
+        border-radius: 99px;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: #e4e4e7;
+        background: rgba(255, 255, 255, 0.07);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        text-decoration: none;
+        touch-action: manipulation;
+        transition: background 0.2s, border-color 0.2s, color 0.2s;
+    }
+
+    .mobile-quick-nav a i {
+        font-size: 12px;
+        color: #facc15;
+    }
+
+    .mobile-quick-nav a.nav-active {
+        background: linear-gradient(135deg, #d62828, #ef4444);
+        border-color: rgba(255, 255, 255, 0.25);
+        color: #ffffff;
+        box-shadow: 0 4px 12px rgba(214, 40, 40, 0.35);
+    }
+
+    .mobile-quick-nav a.nav-active i {
+        color: #ffffff;
+    }
+
+    /* Đẩy nội dung và menu hamburger xuống dưới thanh điều hướng nhanh để không che tiêu đề */
+    .header nav {
+        top: 120px !important;
+    }
+
+    body {
+        padding-top: 48px;
+    }
+}
+
+@media (max-width: 640px) {
+    .mobile-quick-nav {
+        top: 68px;
+        padding: 7px 10px;
+    }
+
+    .header nav {
+        top: 114px !important;
+    }
+}
+
+/*==================================================
+   MOBILE STABILITY: CHỐNG AUTO-ZOOM & TRÀN NGANG
+==================================================*/
+html,
+body {
+    max-width: 100%;
+    overflow-x: clip;
+}
+
+@media (max-width: 992px) {
+    .menu-layout,
+    .booking-layout,
+    .review-layout,
+    .contact-layout,
+    .setting-layout,
+    .about-grid,
+    .chefs-grid {
+        grid-template-columns: 1fr !important;
+        gap: 20px !important;
+    }
+
+    .cart-panel {
+        position: static !important;
+        width: 100% !important;
+        max-width: 100% !important;
+    }
+
+    .menu-toolbar {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+    }
+
+    .menu-toolbar input,
+    .menu-toolbar select {
+        width: 100% !important;
+        min-width: 0 !important;
+    }
+}
+
+@media (max-width: 768px) {
+    /* font-size >= 16px ngăn Safari iOS & Mobile Chrome tự động phóng to khi bật bàn phím */
+    input:not([type="checkbox"]):not([type="radio"]),
+    select,
+    textarea {
+        font-size: 16px !important;
+    }
+
+    button,
+    a,
+    .btn {
+        touch-action: manipulation;
+    }
+
+    .card,
+    .booking-form,
+    .review-form,
+    .contact-form,
+    .setting-panel,
+    .product-card {
+        min-width: 0;
+        max-width: 100%;
+        box-sizing: border-box;
+    }
+}

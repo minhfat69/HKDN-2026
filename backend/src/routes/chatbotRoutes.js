@@ -2,11 +2,11 @@
 const express = require('express');
 const router = express.Router();
 const chatbotController = require('../controllers/chatbotController');
-const { verifyToken, isStaffOrAdmin } = require('../middlewares/authMiddleware');
+const { verifyToken, optionalVerifyToken, isStaffOrAdmin } = require('../middlewares/authMiddleware');
 
-// Public — khách không cần đăng nhập vẫn hỏi đáp được với trợ lý AI
+// Public (nhận diện thêm tài khoản nếu khách đã đăng nhập để tra cứu đúng Hạng & Điểm)
 router.get('/status', chatbotController.getStatus);
-router.post('/ask', chatbotController.ask);
+router.post('/ask', optionalVerifyToken, chatbotController.ask);
 
 // Admin / Staff — AI Gemini dự báo món ăn bán chạy & nhắc nhở kho nguyên liệu ngày mai
 router.post('/admin-forecast', verifyToken, isStaffOrAdmin, chatbotController.adminForecast);

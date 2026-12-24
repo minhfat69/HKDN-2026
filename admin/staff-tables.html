@@ -20,40 +20,34 @@
             </div>
             <div>
               <h1 class="admin-brand-title">FutureSushi</h1>
-              <p class="admin-brand-subtitle">Nhân viên Phục vụ</p>
+              <p class="admin-brand-subtitle">Quầy Thu Ngân (Cashier)</p>
             </div>
           </div>
           <div class="admin-system-status">
             <span class="status-pulse-dot"></span>
-            <span>Đang trực ca phục vụ</span>
+            <span>Đang trực ca Thu ngân</span>
           </div>
         </div>
 
         <nav class="admin-sidebar-nav" aria-label="Navigation">
           <section class="admin-sidebar-section">
-            <div class="admin-sidebar-section-title">CHỨC NĂNG PHỤC VỤ</div>
+            <div class="admin-sidebar-section-title">CHỨC NĂNG THU NGÂN</div>
             <a class="nav-item" href="staff.html">
               <span class="nav-item-main">
-                <span class="nav-icon-box"><i class="fa-solid fa-receipt"></i></span>
-                <span class="nav-label">Quản lý đơn hàng</span>
+                <span class="nav-icon-box"><i class="fa-solid fa-cash-register"></i></span>
+                <span class="nav-label">Đơn hàng & Thu tiền</span>
               </span>
             </a>
             <a class="nav-item active" href="staff-tables.html">
               <span class="nav-item-main">
                 <span class="nav-icon-box"><i class="fa-solid fa-table-cells"></i></span>
-                <span class="nav-label">Quản lý bàn</span>
-              </span>
-            </a>
-            <a class="nav-item" href="staff-reservations.html">
-              <span class="nav-item-main">
-                <span class="nav-icon-box"><i class="fa-solid fa-calendar-check"></i></span>
-                <span class="nav-label">Quản lý đặt bàn</span>
+                <span class="nav-label">Sơ đồ bàn & Thanh toán</span>
               </span>
             </a>
             <a class="nav-item" href="staff-points.html">
               <span class="nav-item-main">
                 <span class="nav-icon-box"><i class="fa-solid fa-coins"></i></span>
-                <span class="nav-label">Quản lý tích điểm</span>
+                <span class="nav-label">Tích điểm thành viên</span>
               </span>
             </a>
           </section>
@@ -183,6 +177,10 @@
               <span>Giảm giá Voucher:</span>
               <strong id="payment-modal-voucher-disc">-0 ₫</strong>
             </div>
+            <div style="display:flex; justify-content:space-between; color:#0369a1">
+              <span>Thuế GTGT (VAT 8%):</span>
+              <strong id="payment-modal-vat">+0 ₫</strong>
+            </div>
           </div>
 
           <!-- Order Total Summary Header -->
@@ -217,7 +215,7 @@
           <div id="panel-pay-payos" class="hidden" style="display:grid; gap:1rem; text-align:center">
             <div style="background:#ffffff; padding:1.2rem; border-radius:18px; border:2px solid #3b82f6; box-shadow:0 6px 18px rgba(0,74,198,0.1)">
               <div style="font-size:0.82rem; font-weight:800; color:#004ac6; text-transform:uppercase">Mã QR Thanh Toán PayOS / VietQR</div>
-              <img id="payos-qr-image" src="https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=PayOSLoading" alt="PayOS QR" style="width:200px; height:200px; border-radius:12px; margin:0.8rem auto; display:block; border:1px solid #cbd5e1" />
+              <img id="payos-qr-image" src="/api/system/qr?size=250&data=FutureSuShi" alt="PayOS QR" style="width:200px; height:200px; border-radius:12px; margin:0.8rem auto; display:block; border:1px solid #cbd5e1" />
               <div style="font-size:0.82rem; color:#1e293b; font-weight:700" id="payos-qr-status">⏳ Đang tạo liên kết thanh toán PayOS...</div>
               <code style="display:block; margin-top:0.4rem; background:#f1f5f9; padding:0.35rem; border-radius:6px; font-size:0.75rem" id="payos-order-code">PAYOS-DH0</code>
             </div>
@@ -258,7 +256,7 @@
       </div>
     </div>
 
-    <script src="./js/uiDialog.js?v=1.0.0"></script>
-    <script src="./staff.js?v=2.0.0"></script>
+    <script src="./js/uiDialog.js?v=2.4.0"></script>
+    <script src="./staff.js?v=2.4.0"></script>
   </body>
 </html>
