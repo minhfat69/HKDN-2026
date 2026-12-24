@@ -4,9 +4,15 @@
 
 .review-layout {
     display: grid;
-    grid-template-columns: 1.2fr .8fr;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, .8fr);
     gap: 35px;
     align-items: start;
+}
+
+.review-layout > * {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
 }
 
 /*==================================================*
@@ -99,6 +105,8 @@
 .review-stat {
     display: flex;
     justify-content: space-around;
+    flex-wrap: wrap;
+    gap: 16px;
 
     margin-top: 30px;
 
@@ -129,7 +137,7 @@
 
 .review-list {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
     gap: 24px;
     margin-top: 30px;
     align-items: stretch;
@@ -149,6 +157,11 @@
     display: flex;
     flex-direction: column;
     height: 100%;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-wrap: break-word;
+    word-break: break-word;
 }
 
 .restaurant-reply-box {
@@ -160,12 +173,16 @@
     color: #f4f4f5;
     font-size: 14px;
     line-height: 1.6;
+    overflow-wrap: break-word;
+    word-break: break-word;
 }
 
 .restaurant-reply-head {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 10px;
     font-weight: 700;
     color: #ff595e;
     font-size: 13px;
@@ -315,18 +332,35 @@
 
     .review-form,
     .review-info {
-        padding: 22px;
+        padding: 18px 16px;
+        border-radius: 16px;
+    }
+
+    .review-list {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 16px;
+        margin-top: 20px;
+    }
+
+    .review-card {
+        padding: 18px 16px;
+        border-radius: 16px;
     }
 
     .stars {
         gap: 8px;
+        flex-wrap: wrap;
     }
 
     .stars i {
         font-size: 28px;
     }
 
+    .review-card .stars i {
+        font-size: 18px;
+    }
+
     .review-stat h2 {
-        font-size: 30px;
+        font-size: 28px;
     }
 }

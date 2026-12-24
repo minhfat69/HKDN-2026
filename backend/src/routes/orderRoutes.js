@@ -14,7 +14,8 @@ const {
 // Khách hàng đã đăng nhập xem lịch sử đơn của chính mình
 router.get('/my-orders', verifyToken, orderController.getMyOrders);
 
-// Khách tại bàn (QR) xem tiến độ món đang phục vụ tại bàn mình & gửi yêu cầu thanh toán
+// Khách tại bàn (QR) xem tiến độ món đang phục vụ tại bàn mình, kiểm tra trạng thái đã thanh toán & gửi yêu cầu thanh toán
+router.get('/table/:tableId/payment-status', orderController.getTablePaymentStatus);
 router.get('/table/:tableId', orderController.getCurrentOrderByTable);
 router.post('/', optionalVerifyToken, orderController.createOrder);
 router.post('/:id/request-payment', optionalVerifyToken, orderController.requestPayment);

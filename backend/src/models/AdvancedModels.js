@@ -9,6 +9,7 @@ module.exports = (sequelize) => {
         minOrderValue: { type: DataTypes.DECIMAL(10, 2), defaultValue: 0 },
         maxDiscount: { type: DataTypes.DECIMAL(10, 2), allowNull: true },
         minTier: { type: DataTypes.ENUM('ALL', 'MEMBER', 'SILVER', 'GOLD', 'VIP'), defaultValue: 'ALL' },
+        isSecret: { type: DataTypes.BOOLEAN, defaultValue: false },
         usageLimit: { type: DataTypes.INTEGER, defaultValue: 100 },
         usedCount: { type: DataTypes.INTEGER, defaultValue: 0 },
         expiredAt: { type: DataTypes.DATE, allowNull: true },

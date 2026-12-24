@@ -13,7 +13,7 @@ const {
 // Khách hàng & nhân viên tra cứu thành viên theo SĐT chính xác, xem voucher khả dụng & xem trước giảm giá
 router.get('/members/lookup', operationsController.lookupMemberByPhone);
 router.post('/discount/preview', operationsController.previewDiscount);
-router.get('/vouchers', operationsController.getAllVouchers);
+router.get('/vouchers', optionalVerifyToken, operationsController.getAllVouchers);
 router.post('/delivery/order', optionalVerifyToken, operationsController.createDeliveryOrder);
 
 // Tìm kiếm danh sách thành viên (chỉ Lễ tân / Thu ngân / Admin — tránh lộ danh bạ khách hàng)

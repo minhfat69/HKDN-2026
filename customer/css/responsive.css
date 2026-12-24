@@ -433,12 +433,21 @@ body {
 
     .card,
     .booking-form,
+    .booking-history,
     .review-form,
+    .review-info,
+    .review-card,
     .contact-form,
     .setting-panel,
-    .product-card {
+    .product-card,
+    .faq-item {
         min-width: 0;
         max-width: 100%;
         box-sizing: border-box;
+    }
+
+    #cancelReservationModal > div {
+        max-height: 90dvh;
+        overflow-y: auto;
     }
 }

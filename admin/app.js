@@ -554,7 +554,7 @@ async function loadAllData() {
     reviews: api('/api/reviews?page=1&limit=200&includeHidden=true'),
     inventory: api('/api/ops/inventory'),
     recipes: api('/api/ops/recipes'),
-    vouchers: api('/api/ops/vouchers'),
+    vouchers: api('/api/ops/vouchers?includeSecret=true'),
     currentShift: api('/api/ops/shifts/current'),
     shiftLogs: api('/api/ops/shifts/logs'),
     pnl: api('/api/ops/analytics/pnl'),
@@ -1925,6 +1925,13 @@ function renderVouchersView() {
             <label>Giới hạn tổng số lượt (mỗi tài khoản/SĐT tối đa 1 lần)</label>
             <input type="number" name="usageLimit" min="1" value="100" required />
           </div>
+          <div class="field" style="margin:0">
+            <label>Chế độ hiển thị Voucher</label>
+            <select name="isSecret">
+              <option value="false">🌐 Công khai (Hiện trong mục Voucher có sẵn)</option>
+              <option value="true">🔒 Mã bí mật (Ẩn khỏi DS có sẵn — chỉ ai biết mã mới nhập dùng được)</option>
+            </select>
+          </div>
           <button type="submit" class="btn btn-primary"><i class="fa-solid fa-plus"></i> Tạo Mã Giảm Giá</button>
         </form>
       </article>
@@ -1942,6 +1949,7 @@ function renderVouchersView() {
                 <th>Mã Voucher</th>
                 <th>Mức giảm</th>
                 <th>Hạng tối thiểu</th>
+                <th>Hiển thị</th>
                 <th>Đơn tối thiểu</th>
                 <th>Đã dùng</th>
                 <th>Trạng thái</th>
@@ -1953,11 +1961,14 @@ function renderVouchersView() {
                   <td><strong style="font-family:monospace; color:#004ac6; font-size:0.95rem">${escapeHtml(v.code)}</strong></td>
                   <td><strong style="color:#15803d">${v.discountType === 'PERCENT' ? `${v.discountValue}%` : formatCurrency(v.discountValue)}</strong></td>
                   <td><span class="badge-inline" style="background:#fef3c7; color:#b45309; font-weight:800">${escapeHtml(v.minTier || v.requiredTier || 'ALL')}</span></td>
+                  <td>${v.isSecret
+                    ? `<span class="badge-inline" style="background:#ede9fe; color:#6d28d9; font-weight:800"><i class="fa-solid fa-user-secret"></i> Bí mật (Ẩn)</span>`
+                    : `<span class="badge-inline" style="background:#e0f2fe; color:#0369a1; font-weight:700"><i class="fa-solid fa-globe"></i> Công khai</span>`}</td>
                   <td>${formatCurrency(v.minOrderValue || 0)}</td>
                   <td>${formatNumber(v.usedCount || 0)} / ${formatNumber(v.usageLimit || 100)}</td>
                   <td>${statusChip(v.isActive !== false ? 'SUCCESS' : 'BLOCKED', v.isActive !== false ? 'Đang bật' : 'Ngưng')}</td>
                 </tr>
-              `).join('') : `<tr><td colspan="6" style="text-align:center; padding:1.2rem; color:#64748b">Chưa có mã giảm giá nào.</td></tr>`}
+              `).join('') : `<tr><td colspan="7" style="text-align:center; padding:1.2rem; color:#64748b">Chưa có mã giảm giá nào.</td></tr>`}
             </tbody>
           </table>
         </div>
@@ -3782,7 +3793,7 @@ function renderOrderModal() {
   const tables = state.data.tables || [];
   const products = state.data.products || [];
   const users = Array.isArray(state.data.users) ? state.data.users : [];
-  const vouchers = Array.isArray(state.data.vouchers) ? state.data.vouchers.filter(v => v.isActive !== false) : [];
+  const vouchers = Array.isArray(state.data.vouchers) ? state.data.vouchers.filter(v => v.isActive !== false && !v.isSecret) : [];
   const orders = Array.isArray(state.data.orders) ? state.data.orders : [];
   const prefill = state.modal?.prefill || {};
 
@@ -4789,11 +4800,18 @@ function bindGlobalEvents() {
         await reloadAfterMutation();
       } else if (formName === 'erp-voucher-create') {
         const payload = Object.fromEntries(new FormData(form));
+        payload.isSecret = payload.isSecret === 'true';
         await api('/api/ops/vouchers', {
           method: 'POST',
           body: JSON.stringify(payload)
         });
-        toast('success', 'Đã tạo Voucher', `Mã giảm giá ${payload.code} đã sẵn sàng sử dụng.`);
+        toast(
+          'success',
+          payload.isSecret ? 'Đã tạo Voucher bí mật 🔒' : 'Đã tạo Voucher',
+          payload.isSecret
+            ? `Mã bí mật ${payload.code} đã được ẩn khỏi danh sách công khai — chỉ khách biết mã mới nhập dùng được.`
+            : `Mã giảm giá ${payload.code} đã sẵn sàng sử dụng.`
+        );
         form.reset();
         await reloadAfterMutation();
       } else if (formName === 'erp-shift-open') {

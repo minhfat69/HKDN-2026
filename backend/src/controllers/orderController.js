@@ -681,6 +681,44 @@ exports.getCurrentOrderByTable = async (req, res, next) => {
     }
 };
 
+// Khách tại bàn kiểm tra xem đơn hàng vừa theo dõi đã được Thu ngân thanh toán thành công chưa để hiện thông báo cảm ơn
+exports.getTablePaymentStatus = async (req, res, next) => {
+    try {
+        const { tableId } = req.params;
+        const { orderId } = req.query || {};
+
+        let order = null;
+        if (orderId) {
+            order = await Order.findOne({
+                where: { id: Number(orderId), table_id: Number(tableId) },
+                include: [{ model: RestaurantTable, as: 'RestaurantTable' }]
+            });
+        }
+
+        if (!order || String(order.paymentStatus || '').toUpperCase() !== 'PAID') {
+            return res.json({ paid: false });
+        }
+
+        const finalPrice = Number(order.finalPrice || order.totalPrice || 0);
+        const isMember = Boolean(order.user_id);
+        const pointsEarned = isMember && finalPrice > 0 ? Math.max(10, Math.round(finalPrice * 0.01)) : 0;
+
+        return res.json({
+            paid: true,
+            orderId: order.id,
+            tableNumber: order.RestaurantTable?.tableNumber || Number(tableId),
+            finalPrice,
+            paymentMethod: order.paymentMethod || 'CASH',
+            paidAt: order.updated_at || new Date(),
+            isMember,
+            pointsEarned
+        });
+    } catch (error) {
+        console.error("Get Table Payment Status Error:", error);
+        next(error);
+    }
+};
+
 function resolvePaymentMethodAndCode(rawMethod, orderNote) {
     const upper = String(rawMethod || 'CASH').trim().toUpperCase();
     const payosMatches = String(orderNote || '').match(/\[PAYOS:(\d+)\]/g);

@@ -309,15 +309,29 @@ exports.previewDiscount = async (req, res) => {
 };
 
 exports.getAllVouchers = async (req, res) => {
-    const { user_id, phone } = req.query || {};
+    const { user_id, phone, includeSecret } = req.query || {};
+    const callerRole = String(req.user?.role || '').toUpperCase();
+    const canSeeSecret = includeSecret === 'true' && ['ADMIN', 'STAFF'].includes(callerRole);
+
     const list = await Voucher.findAll({ order: [['id', 'DESC']] });
-    const enriched = await Promise.all(list.map(async v => {
+    const visibleList = canSeeSecret
+        ? list
+        : list.filter(v => !Boolean(v.isSecret));
+
+    const enriched = await Promise.all(visibleList.map(async v => {
         const plain = typeof v.toJSON === 'function' ? v.toJSON() : v;
         const rule = getVoucherTierRule(plain);
         const alreadyUsed = (user_id || phone)
             ? await hasCustomerUsedVoucher(plain.code, user_id, phone).catch(() => false)
             : false;
-        return { ...plain, minTier: rule.requiredTier, requiredTier: rule.requiredTier, tierNote: rule.tierNote, alreadyUsed };
+        return {
+            ...plain,
+            isSecret: Boolean(plain.isSecret),
+            minTier: rule.requiredTier,
+            requiredTier: rule.requiredTier,
+            tierNote: rule.tierNote,
+            alreadyUsed
+        };
     }));
     res.json(enriched);
 };
@@ -326,10 +340,13 @@ exports.createVoucher = async (req, res) => {
     try {
         const allowedTiers = ['ALL', 'MEMBER', 'SILVER', 'GOLD', 'VIP'];
         const rawTier = String(req.body.minTier || 'ALL').trim().toUpperCase();
+        const rawSecret = req.body.isSecret;
+        const isSecret = rawSecret === true || rawSecret === 'true' || rawSecret === 'on' || rawSecret === 1 || rawSecret === '1';
         const payload = {
             ...req.body,
             code: String(req.body.code || '').trim().toUpperCase(),
-            minTier: allowedTiers.includes(rawTier) ? rawTier : 'ALL'
+            minTier: allowedTiers.includes(rawTier) ? rawTier : 'ALL',
+            isSecret
         };
         const created = await Voucher.create(payload);
         res.status(201).json(created);

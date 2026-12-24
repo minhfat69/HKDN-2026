@@ -60,8 +60,9 @@ async function loadRealtimeContext() {
         }).catch(() => [])
     ]);
 
-    // Ẩn món Menu bí mật VIP khỏi ngữ cảnh công khai
+    // Ẩn món Menu bí mật VIP và Voucher bí mật khỏi ngữ cảnh công khai
     const publicProducts = products.filter(p => !p.isSecretMenu);
+    const publicVouchers = vouchers.filter(v => !v.isSecret);
 
     const menuText = publicProducts.length
         ? publicProducts.map(p => {
@@ -73,22 +74,22 @@ async function loadRealtimeContext() {
         }).join('\n')
         : 'Hiện chưa có món nào trong thực đơn.';
 
-    const voucherText = vouchers.length
-        ? vouchers.map(v => {
+    const voucherText = publicVouchers.length
+        ? publicVouchers.map(v => {
             const val = v.discountType === 'PERCENT'
                 ? `${v.discountValue}%`
                 : `${Number(v.discountValue || 0).toLocaleString('vi-VN')}đ`;
             const minVal = Number(v.minOrderValue || 0).toLocaleString('vi-VN');
             return `- Mã ${v.code}: Giảm ${val} (áp dụng cho đơn từ ${minVal}đ)`;
         }).join('\n')
-        : 'Hiện chưa có mã giảm giá nào đang mở.';
+        : 'Hiện chưa có mã giảm giá công khai nào đang mở.';
 
     const availableTables = tables.filter(t => String(t.status || '').toUpperCase() === 'AVAILABLE');
     const tableText = tables.length
         ? `Hiện có ${availableTables.length}/${tables.length} bàn đang trống sẵn sàng phục vụ (sức chứa từ 2 đến ${Math.max(...tables.map(t => Number(t.capacity || 4)), 4)} người).`
         : 'Vui lòng vào mục Đặt bàn để kiểm tra lịch trống.';
 
-    return { publicProducts, vouchers, tables, availableTables, menuText, voucherText, tableText };
+    return { publicProducts, vouchers: publicVouchers, tables, availableTables, menuText, voucherText, tableText };
 }
 
 function buildSmartFallbackAnswer(message, ctx, memberCtx = null) {

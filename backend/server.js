@@ -28,8 +28,9 @@ sequelize.sync().then(async () => {
         // Mở rộng trạng thái OrderItem hỗ trợ Chờ duyệt QR (PENDING_APPROVAL), Lượt gọi (roundNumber) & Đã phục vụ (SERVED)
         await sequelize.query("ALTER TABLE order_items MODIFY COLUMN status ENUM('PENDING_APPROVAL','WAITING','COOKING','DONE','SERVED','CANCELLED') NOT NULL DEFAULT 'WAITING';");
         await sequelize.query("ALTER TABLE order_items ADD COLUMN roundNumber INT NOT NULL DEFAULT 1;").catch(() => {});
-        // Bổ sung minTier cho Voucher & customerPhone cho Order để kiểm soát giới hạn 1 lần/mã theo tài khoản/SĐT
+        // Bổ sung minTier & isSecret cho Voucher & customerPhone cho Order để kiểm soát giới hạn 1 lần/mã & voucher bí mật
         await sequelize.query("ALTER TABLE vouchers ADD COLUMN minTier ENUM('ALL','MEMBER','SILVER','GOLD','VIP') NOT NULL DEFAULT 'ALL';").catch(() => {});
+        await sequelize.query("ALTER TABLE vouchers ADD COLUMN isSecret TINYINT(1) NOT NULL DEFAULT 0;").catch(() => {});
         await sequelize.query("ALTER TABLE orders ADD COLUMN customerPhone VARCHAR(20) NULL;").catch(() => {});
         // Cập nhật minTier chuẩn cho các mã mẫu cũ nếu đang để ALL
         await sequelize.query("UPDATE vouchers SET minTier='VIP' WHERE code='VIP10' AND minTier='ALL';").catch(() => {});
