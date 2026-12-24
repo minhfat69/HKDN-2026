@@ -321,6 +321,16 @@ window.addToCart = function(id) {
     } else {
         cart.push({ ...product, quantity: 1 });
     }
+    // Khách bắt đầu gọi món lượt/bữa mới -> dọn sạch thông báo thanh toán cũ (nếu có)
+    const activeTblId = Number(document.getElementById("menuTableSelect")?.value || JSON.parse(sessionStorage.getItem("appdatmon_table") || "{}")?.id || 0);
+    if (activeTblId) {
+        sessionStorage.removeItem(`appdatmon_last_paid_${activeTblId}`);
+        const paidBox = document.getElementById("guestLiveOrderBox");
+        if (paidBox && paidBox.dataset.showingPaid === "1") {
+            paidBox.dataset.showingPaid = "0";
+            paidBox.innerHTML = `<span style="color:#94a3b8;">Chưa có món nào đang chế biến tại Bàn #${activeTblId}.</span>`;
+        }
+    }
     refreshDiscountAndRenderCart();
     showToast(`Đã thêm "${product.name}" vào giỏ hàng.`);
 };
@@ -1080,7 +1090,14 @@ function showPaymentThankYouModal(info) {
     `;
     document.body.appendChild(modal);
 
-    const closeModal = () => modal.remove();
+    const closeModal = () => {
+        modal.remove();
+        // Nếu khách đóng popup mà không đánh giá -> xóa banner thanh toán cũ để lần ăn sau không hiện lại
+        const activeTblId = Number(info.tableId || document.getElementById("menuTableSelect")?.value || JSON.parse(sessionStorage.getItem("appdatmon_table") || "{}")?.id || 0);
+        if (activeTblId) {
+            window.dismissPaidBanner(activeTblId);
+        }
+    };
     modal.querySelector("#closePayThankYouBtn")?.addEventListener("click", closeModal);
     modal.addEventListener("click", e => {
         if (e.target === modal) closeModal();
@@ -1092,10 +1109,21 @@ function showPaymentThankYouModal(info) {
     }
 }
 
+window.dismissPaidBanner = function(tableId) {
+    if (!tableId) return;
+    sessionStorage.removeItem(`appdatmon_last_paid_${tableId}`);
+    const box = document.getElementById("guestLiveOrderBox");
+    if (box && box.dataset.showingPaid === "1") {
+        box.dataset.showingPaid = "0";
+        box.innerHTML = `<span style="color:#94a3b8;">Chưa có món nào đang chế biến tại Bàn #${tableId}.</span>`;
+    }
+};
+
 async function refreshGuestTableTracker(tableId) {
     const box = document.getElementById("guestLiveOrderBox");
     if (!box) return;
     if (!tableId) {
+        box.dataset.showingPaid = "0";
         box.innerHTML = `<span style="color:#94a3b8;">Vui lòng quét mã QR hoặc chọn bàn để theo dõi đơn hàng trực tiếp.</span>`;
         return;
     }
@@ -1111,8 +1139,9 @@ async function refreshGuestTableTracker(tableId) {
                     const payStatus = await api(`/api/orders/table/${tableId}/payment-status?orderId=${encodeURIComponent(trackedOrderId)}`);
                     if (payStatus && payStatus.paid) {
                         sessionStorage.removeItem(trackedKey);
-                        sessionStorage.setItem(lastPaidKey, JSON.stringify(payStatus));
-                        showPaymentThankYouModal(payStatus);
+                        const enrichedPaid = { ...payStatus, tableId, shownAt: Date.now() };
+                        sessionStorage.setItem(lastPaidKey, JSON.stringify(enrichedPaid));
+                        showPaymentThankYouModal(enrichedPaid);
                     }
                 } catch (_) {}
             }
@@ -1121,29 +1150,41 @@ async function refreshGuestTableTracker(tableId) {
             if (lastPaidRaw) {
                 try {
                     const paidInfo = JSON.parse(lastPaidRaw);
-                    box.innerHTML = `
-                        <div style="background:rgba(22,163,74,0.16); border:1px solid rgba(74,222,128,0.45); border-radius:12px; padding:12px; text-align:center;">
-                            <div style="font-size:15px; font-weight:800; color:#4ade80; margin-bottom:4px;">
-                                ✅ Đã thanh toán thành công (Đơn #${paidInfo.orderId})!
+                    const ageMs = Date.now() - Number(paidInfo.shownAt || 0);
+                    // Tự ẩn sau 60 giây nếu khách không thao tác, đảm bảo bữa ăn sau không hiện lại đơn cũ
+                    if (ageMs > 60000) {
+                        sessionStorage.removeItem(lastPaidKey);
+                    } else {
+                        box.dataset.showingPaid = "1";
+                        box.innerHTML = `
+                            <div style="position:relative; background:rgba(22,163,74,0.16); border:1px solid rgba(74,222,128,0.45); border-radius:12px; padding:12px; text-align:center;">
+                                <button type="button" onclick="window.dismissPaidBanner(${Number(tableId)})" aria-label="Đóng thông báo" style="position:absolute; top:6px; right:8px; background:transparent; border:0; color:#a1a1aa; font-size:15px; cursor:pointer; padding:2px 6px;">✕</button>
+                                <div style="font-size:15px; font-weight:800; color:#4ade80; margin-bottom:4px; padding-right:18px;">
+                                    ✅ Đã thanh toán thành công (Đơn #${paidInfo.orderId})!
+                                </div>
+                                <div style="font-size:12.5px; color:#e4e4e7; line-height:1.5; margin-bottom:10px;">
+                                    Cảm ơn Quý khách đã dùng bữa tại <strong>FutureSuShi</strong>! Hẹn gặp lại Quý khách 🍣✨
+                                </div>
+                                <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
+                                    <a href="review.html#write-review" style="padding:6px 12px; border-radius:8px; background:#d62828; color:#fff; font-size:12px; font-weight:700; text-decoration:none;">⭐ Gửi đánh giá</a>
+                                    <a href="index.html" style="padding:6px 12px; border-radius:8px; background:#334155; color:#fff; font-size:12px; font-weight:700; text-decoration:none;">🏠 Về trang chủ</a>
+                                </div>
                             </div>
-                            <div style="font-size:12.5px; color:#e4e4e7; line-height:1.5; margin-bottom:10px;">
-                                Cảm ơn Quý khách đã dùng bữa tại <strong>FutureSuShi</strong>! Hẹn gặp lại Quý khách 🍣✨
-                            </div>
-                            <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
-                                <a href="review.html#write-review" style="padding:6px 12px; border-radius:8px; background:#d62828; color:#fff; font-size:12px; font-weight:700; text-decoration:none;">⭐ Gửi đánh giá</a>
-                                <a href="index.html" style="padding:6px 12px; border-radius:8px; background:#334155; color:#fff; font-size:12px; font-weight:700; text-decoration:none;">🏠 Về trang chủ</a>
-                            </div>
-                        </div>
-                    `;
-                    return;
-                } catch (_) {}
+                        `;
+                        return;
+                    }
+                } catch (_) {
+                    sessionStorage.removeItem(lastPaidKey);
+                }
             }
 
+            box.dataset.showingPaid = "0";
             box.innerHTML = `<span style="color:#94a3b8;">Chưa có món nào đang chế biến tại Bàn #${tableId}.</span>`;
             return;
         }
 
         // Lưu lại ID đơn đang phục vụ để tự phát hiện ngay khi Thu ngân xác nhận thanh toán thành công
+        box.dataset.showingPaid = "0";
         sessionStorage.setItem(trackedKey, String(orders[0].id));
         sessionStorage.removeItem(lastPaidKey);
 

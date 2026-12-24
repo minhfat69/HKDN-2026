@@ -681,7 +681,10 @@ async function loadHeaderPoints() {
         const pts = data.points ?? 0;
         const userObj = getCurrentUser();
         const tier = data.tier || userObj?.tier || "";
-        headerPoints.textContent = tier ? `${Number(pts).toLocaleString("vi-VN")} • ${tier}` : Number(pts).toLocaleString("vi-VN");
+        const safeTier = String(tier).replace(/[<>&"']/g, "");
+        headerPoints.innerHTML = safeTier
+            ? `${Number(pts).toLocaleString("vi-VN")}<span class="header-tier-sep"> • ${safeTier}</span>`
+            : Number(pts).toLocaleString("vi-VN");
 
     } catch (error) {
         console.error("Không thể tải điểm header:", error);

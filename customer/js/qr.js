@@ -233,6 +233,8 @@ async function verifyQrAndOpenOrder(qr) {
         const canonicalQr = String(table.qrCode || `TABLE_${table.tableNumber}`);
         sessionStorage.setItem("appdatmon_table_qr", canonicalQr);
         sessionStorage.setItem("appdatmon_table", JSON.stringify(table));
+        // Quét QR bắt đầu phiên dùng bữa mới -> xóa banner thanh toán của bữa trước (nếu còn)
+        sessionStorage.removeItem(`appdatmon_last_paid_${table.id}`);
 
         setQrStatus(`Đã xác thực Bàn #${table.tableNumber}! Đang mở giao diện gọi món...`, "success");
         await stopQrScanner();
