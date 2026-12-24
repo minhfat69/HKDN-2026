@@ -98,7 +98,14 @@ function getItemBoardState(item) {
 
 function showKitchenToast(type, message) {
   if (typeof window.uiToast === 'function') {
-    window.uiToast({ type, message });
+    const titleMap = {
+      success: 'Bếp KDS · Thành công',
+      error: 'Bếp KDS · Lỗi',
+      danger: 'Bếp KDS · Lỗi',
+      warning: 'Bếp KDS · Lưu ý',
+      info: 'Bếp KDS · Thông báo'
+    };
+    window.uiToast(type || 'info', titleMap[type] || 'Bếp KDS', message || '', 3500);
   }
 }
 
@@ -350,6 +357,31 @@ function bindActions() {
 
   // Click handler for 1-click status update buttons
   document.addEventListener('click', async event => {
+    // Click Bell Icon -> Mở hộp thoại Thông báo Bếp (Lượt món đang chờ nấu & Món tạm hết)
+    if (event.target.closest('.admin-noti-btn')) {
+      const waitingCards = [];
+      (kitchenOrders || []).forEach(o => {
+        if (['COMPLETED', 'CANCELLED'].includes(String(o.status || '').toUpperCase())) return;
+        const waiting = (o.OrderItems || []).filter(i => String(i.status || '').toUpperCase() === 'WAITING');
+        if (waiting.length) {
+          const tbl = o.RestaurantTable?.tableNumber || o.table_id || '?';
+          waitingCards.push(`• Đơn #${o.id} (Bàn #${tbl}): ${waiting.map(i => `${i.Product?.name || ('Món #' + i.product_id)} x${i.quantity}`).join(', ')}`);
+        }
+      });
+      const soldOut = (soldoutProducts || []).filter(p => p.isAvailable === false || Number(p.stock ?? 1) <= 0);
+      const summary = [
+        waitingCards.length ? `🔥 Lượt món đang chờ nấu (${waitingCards.length}):\n${waitingCards.join('\n')}` : '✅ Hiện không có lượt món nào tồn đọng ở cột Chờ chế biến.',
+        soldOut.length ? `\n🚫 Món đang tạm hết (${soldOut.length}): ${soldOut.map(p => p.name).join(', ')}` : ''
+      ].filter(Boolean).join('\n');
+      window.uiConfirm({
+        title: '🔔 Thông báo Bộ phận Bếp (KDS)',
+        message: summary,
+        confirmText: 'Đã hiểu',
+        cancelText: 'Đóng'
+      });
+      return;
+    }
+
     const cancelItemBtn = event.target.closest('[data-action="kitchen-cancel-item"]');
     if (cancelItemBtn) {
       const orderId = cancelItemBtn.dataset.orderId;

@@ -45,6 +45,26 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     });
 
+    // Tự động mở sẵn mục Thông tin tài khoản (hoặc mục theo hash #points / #orders / #bookings) để khách xem ngay trên mobile
+    const hashSection = (window.location.hash || "").replace("#", "").trim();
+    const initialSection = hashSection || "account";
+    const defaultItem = document.querySelector(`.setting-item[data-section="${initialSection}"]`)
+        || document.querySelector('.setting-item[data-section="account"]');
+    if (defaultItem) {
+        items.forEach(el => {
+            el.classList.remove("active");
+            el.setAttribute("aria-pressed", "false");
+        });
+        defaultItem.classList.add("active");
+        defaultItem.setAttribute("aria-pressed", "true");
+        openSettingSection(defaultItem.dataset.section);
+        if (hashSection) {
+            setTimeout(() => {
+                document.getElementById("settingContent")?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }, 220);
+        }
+    }
+
 
     /*================ LOGOUT ================*/
 

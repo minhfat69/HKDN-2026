@@ -102,10 +102,18 @@
 }
 
 
-.setting-item:hover {
-
+.setting-item:hover,
+.setting-item.active {
     background:#222225;
+}
 
+.setting-item.active .setting-icon {
+    background:#d62828;
+    color:#ffffff;
+}
+
+.setting-item.active .setting-arrow {
+    color:#d62828;
 }
 
 
@@ -218,6 +226,8 @@
     width:min(850px,100%);
 
     margin:25px auto 0;
+
+    scroll-margin-top:135px;
 
 }
 
@@ -1128,6 +1138,51 @@
 /* MOBILE */
 
 @media(max-width:768px){
+
+    .setting-hero{
+        padding:36px 5% 20px;
+    }
+
+    .settings-section{
+        padding:12px 5% 72px;
+    }
+
+    .setting-item{
+        padding:16px 16px;
+        gap:12px;
+    }
+
+    .setting-icon{
+        width:42px;
+        height:42px;
+        font-size:17px;
+    }
+
+    .setting-panel{
+        padding:18px 16px;
+        border-radius:16px;
+    }
+
+    .setting-panel-title h2{
+        font-size:18px;
+    }
+
+    .info-row{
+        flex-wrap:wrap;
+        gap:6px 12px;
+        padding:12px 0;
+    }
+
+    .info-value{
+        text-align:left;
+        overflow-wrap:break-word;
+        word-break:break-word;
+    }
+
+    .history-top{
+        flex-wrap:wrap;
+        gap:6px;
+    }
 
     .points-detail-header h2{
         font-size:23px;

@@ -160,6 +160,7 @@ export function renderOrdersGrid(records, activeFilter = 'ALL', tables = [], opt
 }
 
 export async function generatePayOSQRUrl(orderId, amount) {
+  const apiOrigin = window.location.origin.includes('http') ? window.location.origin : 'http://localhost:3000';
   try {
     const res = await api('/api/payos/create-payment-link', {
       method: 'POST',
@@ -170,24 +171,32 @@ export async function generatePayOSQRUrl(orderId, amount) {
     if (res.qrCode && (res.qrCode.startsWith('http://') || res.qrCode.startsWith('https://') || res.qrCode.startsWith('data:image'))) {
       qrUrl = res.qrCode;
     } else if (res.qrCode) {
-      qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(res.qrCode)}`;
+      qrUrl = `${apiOrigin}/api/system/qr?size=300&data=${encodeURIComponent(res.qrCode)}`;
     } else if (res.checkoutUrl) {
-      qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(res.checkoutUrl)}`;
+      qrUrl = `${apiOrigin}/api/system/qr?size=300&data=${encodeURIComponent(res.checkoutUrl)}`;
     } else {
-      qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(`PayOS-DH${orderId}`)}`;
+      qrUrl = `${apiOrigin}/api/system/qr?size=300&data=${encodeURIComponent(`PayOS-DH${orderId}`)}`;
     }
 
     return {
+      provider: res.provider || 'PAYOS',
       qrUrl,
       orderCode: res.orderCode || orderId,
-      checkoutUrl: res.checkoutUrl || null
+      checkoutUrl: res.checkoutUrl || null,
+      amount: res.amount ?? amount,
+      bankName: res.bankName || '',
+      accountNo: res.accountNo || '',
+      accountName: res.accountName || '',
+      description: res.description || ''
     };
   } catch (err) {
     console.warn('PayOS API Fallback:', err);
     return {
-      qrUrl: `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(`AppDatMon-DH${orderId}-Amount-${amount}`)}`,
+      provider: 'FALLBACK',
+      qrUrl: `${apiOrigin}/api/system/qr?size=300&data=${encodeURIComponent(`AppDatMon-DH${orderId}-Amount-${amount}`)}`,
       orderCode: orderId,
-      checkoutUrl: null
+      checkoutUrl: null,
+      amount
     };
   }
 }

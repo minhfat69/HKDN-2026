@@ -321,6 +321,16 @@ window.addToCart = function(id) {
     } else {
         cart.push({ ...product, quantity: 1 });
     }
+    // Khách bắt đầu gọi món lượt/bữa mới -> dọn sạch thông báo thanh toán cũ (nếu có)
+    const activeTblId = Number(document.getElementById("menuTableSelect")?.value || JSON.parse(sessionStorage.getItem("appdatmon_table") || "{}")?.id || 0);
+    if (activeTblId) {
+        sessionStorage.removeItem(`appdatmon_last_paid_${activeTblId}`);
+        const paidBox = document.getElementById("guestLiveOrderBox");
+        if (paidBox && paidBox.dataset.showingPaid === "1") {
+            paidBox.dataset.showingPaid = "0";
+            paidBox.innerHTML = `<span style="color:#94a3b8;">Chưa có món nào đang chế biến tại Bàn #${activeTblId}.</span>`;
+        }
+    }
     refreshDiscountAndRenderCart();
     showToast(`Đã thêm "${product.name}" vào giỏ hàng.`);
 };
@@ -378,7 +388,7 @@ function renderCart() {
     if (cart.length === 0) {
         cartItems.innerHTML = `<div class="empty-cart">Chưa có món ăn nào trong giỏ.</div>`;
         totalPrice.innerHTML = "0đ";
-        updatePricingBreakdownUI(0, 0, 0);
+        updatePricingBreakdownUI(0, 0, 0, 0);
         return;
     }
 
@@ -398,13 +408,15 @@ function renderCart() {
         `;
     });
 
-    // Điểm tích lũy chỉ cộng dồn để xét thăng hạng (không trừ điểm)
+    // Điểm tích lũy chỉ cộng dồn để xét thăng hạng (không trừ điểm), cộng thuế VAT 8%
     const totalDiscount = Number(orderCustomerState.discountPreview?.totalDiscount || 0);
-    const finalAmount = Math.max(0, subtotal - totalDiscount);
+    const taxableAmount = Math.max(0, subtotal - totalDiscount);
+    const vatAmount = Number(orderCustomerState.discountPreview?.vatAmount ?? Math.round(taxableAmount * 0.08));
+    const finalAmount = taxableAmount + vatAmount;
 
     totalPrice.innerHTML = finalAmount.toLocaleString("vi-VN") + "đ";
     refreshEligibleVoucherOptions(subtotal);
-    updatePricingBreakdownUI(subtotal, totalDiscount, finalAmount);
+    updatePricingBreakdownUI(subtotal, totalDiscount, vatAmount, finalAmount);
 }
 
 const VOUCHER_TIER_RANK = { ALL: -1, GUEST: -1, MEMBER: 0, SILVER: 1, GOLD: 2, VIP: 3 };
@@ -500,7 +512,7 @@ function refreshEligibleVoucherOptions(subtotal) {
     }
 }
 
-function updatePricingBreakdownUI(subtotal, totalDiscount, finalAmount) {
+function updatePricingBreakdownUI(subtotal, totalDiscount, vatAmount, finalAmount) {
     const box = document.getElementById("pricingBreakdownBox");
     if (!box) return;
 
@@ -518,6 +530,10 @@ function updatePricingBreakdownUI(subtotal, totalDiscount, finalAmount) {
                 <strong>-${totalDiscount.toLocaleString("vi-VN")}đ</strong>
             </div>
         ` : ""}
+        <div style="display:flex; justify-content:space-between; color:#38bdf8; font-size:13px;">
+            <span>Thuế GTGT (VAT 8%)</span>
+            <strong>+${Number(vatAmount || 0).toLocaleString("vi-VN")}đ</strong>
+        </div>
         <div style="display:flex; justify-content:space-between; color:${isMember ? "#facc15" : "#94a3b8"}; font-size:12px;">
             <span>Điểm tích lũy dự kiến</span>
             <strong>${isMember ? `+${estPoints.toLocaleString("vi-VN")} điểm` : "0 điểm (Vãng lai)"}</strong>
@@ -628,7 +644,7 @@ function mountGuestOrderControls() {
     setInterval(() => {
         const tId = Number(document.getElementById("menuTableSelect")?.value || currentTable?.id || 1);
         refreshGuestTableTracker(tId);
-    }, 6000);
+    }, 4000);
 }
 
 function setCustomerTypeUI(type) {
@@ -849,9 +865,56 @@ async function applyVoucherPreview(code) {
 }
 
 /*==================================================
-        CHECKOUT (HỖ TRỢ CẢ GUEST & MEMBER + VOUCHER)
+        CHECKOUT (HỖ TRỢ CẢ GUEST & MEMBER + VOUCHER + CHỐNG SPAM CLICK)
 ==================================================*/
+let isSubmittingOrder = false;
+let orderCooldownUntil = 0;
+let isRequestingPayment = false;
+let paymentCooldownTimer = null;
+
+function getPaymentCooldownKey(tableId) {
+    return `appdatmon_pay_req_cd_${tableId || "0"}`;
+}
+
+function getRemainingPaymentCooldown(tableId) {
+    const until = Number(sessionStorage.getItem(getPaymentCooldownKey(tableId)) || 0);
+    return Math.max(0, Math.ceil((until - Date.now()) / 1000));
+}
+
+function syncPaymentRequestButtonUI(tableId) {
+    const btn = document.getElementById("requestPaymentBtn");
+    if (!btn) return;
+    const rem = getRemainingPaymentCooldown(tableId);
+    if (isRequestingPayment) {
+        btn.disabled = true;
+        btn.style.opacity = "0.65";
+        btn.style.cursor = "not-allowed";
+        btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Đang gửi yêu cầu thanh toán...`;
+        return;
+    }
+    if (rem > 0) {
+        btn.disabled = true;
+        btn.style.opacity = "0.65";
+        btn.style.cursor = "not-allowed";
+        btn.innerHTML = `⏳ Đã gọi Thu ngân (gọi lại sau ${rem}s)`;
+        clearTimeout(paymentCooldownTimer);
+        paymentCooldownTimer = setTimeout(() => syncPaymentRequestButtonUI(tableId), 1000);
+    } else {
+        btn.disabled = false;
+        btn.style.opacity = "1";
+        btn.style.cursor = "pointer";
+        btn.innerHTML = `💳 Gọi nhân viên thanh toán (Tiền mặt / QR)`;
+    }
+}
+
 async function checkout() {
+    if (isSubmittingOrder) return;
+    const now = Date.now();
+    if (now < orderCooldownUntil) {
+        const waitSec = Math.ceil((orderCooldownUntil - now) / 1000);
+        showToast(`Vui lòng đợi ${waitSec} giây trước khi gửi lượt gọi món tiếp theo.`);
+        return;
+    }
     if (cart.length === 0) {
         showToast("Giỏ hàng đang trống.");
         return;
@@ -888,6 +951,15 @@ async function checkout() {
         return;
     }
 
+    const checkoutBtn = document.getElementById("checkoutBtn");
+    const origBtnHtml = checkoutBtn ? checkoutBtn.innerHTML : "Gửi đơn xuống Bếp";
+    isSubmittingOrder = true;
+    if (checkoutBtn) {
+        checkoutBtn.disabled = true;
+        checkoutBtn.style.opacity = "0.7";
+        checkoutBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Đang gửi đơn...`;
+    }
+
     const body = {
         table_id: selectedTableId,
         source: "CUSTOMER_QR",
@@ -909,33 +981,213 @@ async function checkout() {
             method: "POST",
             body: JSON.stringify(body)
         });
+        if (result?.data?.id) {
+            sessionStorage.setItem(`appdatmon_tracked_order_${selectedTableId}`, String(result.data.id));
+            sessionStorage.removeItem(`appdatmon_last_paid_${selectedTableId}`);
+        }
         showToast(result.message || "Đã gửi đơn gọi món! Lễ tân/Thu ngân đang xác nhận bàn để chuyển xuống Bếp.");
         cart = [];
         orderCustomerState.usedPoints = 0;
         orderCustomerState.voucherCode = "";
         orderCustomerState.discountPreview = null;
+        orderCooldownUntil = Date.now() + 5000; // Chặn click trùng trong 5 giây
         await loadAvailableVouchers();
         renderCart();
         refreshGuestTableTracker(selectedTableId);
+
+        if (checkoutBtn) {
+            let secs = 5;
+            checkoutBtn.innerHTML = `✅ Đã gửi đơn (chờ ${secs}s)`;
+            const cdInt = setInterval(() => {
+                secs--;
+                if (secs <= 0) {
+                    clearInterval(cdInt);
+                    checkoutBtn.disabled = false;
+                    checkoutBtn.style.opacity = "1";
+                    checkoutBtn.innerHTML = origBtnHtml;
+                } else {
+                    checkoutBtn.innerHTML = `✅ Đã gửi đơn (chờ ${secs}s)`;
+                }
+            }, 1000);
+        }
     } catch (error) {
         console.error("Checkout error:", error);
         showToast(error.message);
+        if (checkoutBtn) {
+            checkoutBtn.disabled = false;
+            checkoutBtn.style.opacity = "1";
+            checkoutBtn.innerHTML = origBtnHtml;
+        }
+    } finally {
+        isSubmittingOrder = false;
     }
 }
+
+function showPaymentThankYouModal(info) {
+    if (!info || !info.orderId) return;
+    const shownKey = `appdatmon_paid_shown_${info.orderId}`;
+    if (sessionStorage.getItem(shownKey) === "1") return;
+    sessionStorage.setItem(shownKey, "1");
+
+    const methodMap = {
+        CASH: "Tiền mặt tại quầy",
+        PAYOS: "Chuyển khoản QR / PayOS",
+        QR_TRANSFER: "Chuyển khoản VietQR",
+        BANK_TRANSFER: "Chuyển khoản ngân hàng"
+    };
+    const methodLabel = methodMap[String(info.paymentMethod || "").toUpperCase()] || "Đã thanh toán";
+
+    const existing = document.getElementById("customerPaymentSuccessModal");
+    if (existing) existing.remove();
+
+    const modal = document.createElement("div");
+    modal.id = "customerPaymentSuccessModal";
+    modal.style.cssText = "position:fixed; inset:0; z-index:10050; background:rgba(0,0,0,0.78); backdrop-filter:blur(6px); display:flex; align-items:center; justify-content:center; padding:16px;";
+    modal.innerHTML = `
+        <div style="background:linear-gradient(180deg,#18181f 0%,#121217 100%); border:1px solid rgba(74,222,128,0.45); border-radius:22px; max-width:440px; width:100%; padding:28px 22px; text-align:center; color:#f4f4f5; box-shadow:0 24px 64px rgba(0,0,0,0.6); animation:fadeIn .25s ease;">
+            <div style="width:74px; height:74px; margin:0 auto 14px; border-radius:50%; background:linear-gradient(135deg,#16a34a,#22c55e); display:flex; align-items:center; justify-content:center; font-size:34px; color:#fff; box-shadow:0 10px 28px rgba(34,197,94,0.4);">
+                <i class="fa-solid fa-check"></i>
+            </div>
+            <h2 style="margin:0 0 8px; font-size:22px; color:#4ade80; font-weight:800;">Thanh toán thành công!</h2>
+            <p style="margin:0 0 16px; font-size:14.5px; color:#e4e4e7; line-height:1.6;">
+                Cảm ơn Quý khách đã tin tưởng và dùng bữa tại <strong>FutureSuShi</strong>! 🍣✨<br>
+                Chúc Quý khách thật nhiều niềm vui và hẹn gặp lại Quý khách trong những lần ghé thăm tiếp theo!
+            </p>
+            <div style="background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.09); border-radius:14px; padding:12px 14px; margin-bottom:18px; display:grid; gap:7px; font-size:13.5px; text-align:left;">
+                <div style="display:flex; justify-content:space-between; gap:8px;">
+                    <span style="color:#a1a1aa;">Mã hóa đơn:</span>
+                    <strong>#${info.orderId} • Bàn #${info.tableNumber}</strong>
+                </div>
+                <div style="display:flex; justify-content:space-between; gap:8px;">
+                    <span style="color:#a1a1aa;">Tổng đã thanh toán:</span>
+                    <strong style="color:#4ade80;">${Number(info.finalPrice || 0).toLocaleString("vi-VN")}đ</strong>
+                </div>
+                <div style="display:flex; justify-content:space-between; gap:8px;">
+                    <span style="color:#a1a1aa;">Hình thức:</span>
+                    <strong>${methodLabel}</strong>
+                </div>
+                ${info.isMember && Number(info.pointsEarned || 0) > 0 ? `
+                    <div style="display:flex; justify-content:space-between; gap:8px; padding-top:6px; border-top:1px dashed rgba(255,255,255,0.12);">
+                        <span style="color:#fde047;">⭐ Điểm tích lũy vừa cộng:</span>
+                        <strong style="color:#fde047;">+${Number(info.pointsEarned).toLocaleString("vi-VN")} điểm</strong>
+                    </div>
+                ` : ""}
+            </div>
+            <div style="display:grid; gap:9px;">
+                <a href="review.html#write-review" class="btn btn-primary" style="display:flex; align-items:center; justify-content:center; gap:8px; text-decoration:none; width:100%;">
+                    <i class="fa-solid fa-star"></i> Đánh giá trải nghiệm bữa ăn
+                </a>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                    <a href="index.html" class="btn btn-secondary" style="display:flex; align-items:center; justify-content:center; gap:6px; text-decoration:none;">
+                        <i class="fa-solid fa-house"></i> Trang chủ
+                    </a>
+                    <button type="button" id="closePayThankYouBtn" class="btn btn-secondary" style="cursor:pointer;">
+                        Đóng
+                    </button>
+                </div>
+            </div>
+        </div>
+    `;
+    document.body.appendChild(modal);
+
+    const closeModal = () => {
+        modal.remove();
+        // Nếu khách đóng popup mà không đánh giá -> xóa banner thanh toán cũ để lần ăn sau không hiện lại
+        const activeTblId = Number(info.tableId || document.getElementById("menuTableSelect")?.value || JSON.parse(sessionStorage.getItem("appdatmon_table") || "{}")?.id || 0);
+        if (activeTblId) {
+            window.dismissPaidBanner(activeTblId);
+        }
+    };
+    modal.querySelector("#closePayThankYouBtn")?.addEventListener("click", closeModal);
+    modal.addEventListener("click", e => {
+        if (e.target === modal) closeModal();
+    });
+
+    // Đồng bộ lại điểm trên header nếu khách đã đăng nhập
+    if (typeof window.syncHeaderPoints === "function") {
+        window.syncHeaderPoints();
+    }
+}
+
+window.dismissPaidBanner = function(tableId) {
+    if (!tableId) return;
+    sessionStorage.removeItem(`appdatmon_last_paid_${tableId}`);
+    const box = document.getElementById("guestLiveOrderBox");
+    if (box && box.dataset.showingPaid === "1") {
+        box.dataset.showingPaid = "0";
+        box.innerHTML = `<span style="color:#94a3b8;">Chưa có món nào đang chế biến tại Bàn #${tableId}.</span>`;
+    }
+};
 
 async function refreshGuestTableTracker(tableId) {
     const box = document.getElementById("guestLiveOrderBox");
     if (!box) return;
     if (!tableId) {
+        box.dataset.showingPaid = "0";
         box.innerHTML = `<span style="color:#94a3b8;">Vui lòng quét mã QR hoặc chọn bàn để theo dõi đơn hàng trực tiếp.</span>`;
         return;
     }
     try {
         const orders = await api(`/api/orders/table/${tableId}`);
+        const trackedKey = `appdatmon_tracked_order_${tableId}`;
+        const lastPaidKey = `appdatmon_last_paid_${tableId}`;
+
         if (!orders || !orders.length) {
+            const trackedOrderId = sessionStorage.getItem(trackedKey);
+            if (trackedOrderId) {
+                try {
+                    const payStatus = await api(`/api/orders/table/${tableId}/payment-status?orderId=${encodeURIComponent(trackedOrderId)}`);
+                    if (payStatus && payStatus.paid) {
+                        sessionStorage.removeItem(trackedKey);
+                        const enrichedPaid = { ...payStatus, tableId, shownAt: Date.now() };
+                        sessionStorage.setItem(lastPaidKey, JSON.stringify(enrichedPaid));
+                        showPaymentThankYouModal(enrichedPaid);
+                    }
+                } catch (_) {}
+            }
+
+            const lastPaidRaw = sessionStorage.getItem(lastPaidKey);
+            if (lastPaidRaw) {
+                try {
+                    const paidInfo = JSON.parse(lastPaidRaw);
+                    const ageMs = Date.now() - Number(paidInfo.shownAt || 0);
+                    // Tự ẩn sau 60 giây nếu khách không thao tác, đảm bảo bữa ăn sau không hiện lại đơn cũ
+                    if (ageMs > 60000) {
+                        sessionStorage.removeItem(lastPaidKey);
+                    } else {
+                        box.dataset.showingPaid = "1";
+                        box.innerHTML = `
+                            <div style="position:relative; background:rgba(22,163,74,0.16); border:1px solid rgba(74,222,128,0.45); border-radius:12px; padding:12px; text-align:center;">
+                                <button type="button" onclick="window.dismissPaidBanner(${Number(tableId)})" aria-label="Đóng thông báo" style="position:absolute; top:6px; right:8px; background:transparent; border:0; color:#a1a1aa; font-size:15px; cursor:pointer; padding:2px 6px;">✕</button>
+                                <div style="font-size:15px; font-weight:800; color:#4ade80; margin-bottom:4px; padding-right:18px;">
+                                    ✅ Đã thanh toán thành công (Đơn #${paidInfo.orderId})!
+                                </div>
+                                <div style="font-size:12.5px; color:#e4e4e7; line-height:1.5; margin-bottom:10px;">
+                                    Cảm ơn Quý khách đã dùng bữa tại <strong>FutureSuShi</strong>! Hẹn gặp lại Quý khách 🍣✨
+                                </div>
+                                <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
+                                    <a href="review.html#write-review" style="padding:6px 12px; border-radius:8px; background:#d62828; color:#fff; font-size:12px; font-weight:700; text-decoration:none;">⭐ Gửi đánh giá</a>
+                                    <a href="index.html" style="padding:6px 12px; border-radius:8px; background:#334155; color:#fff; font-size:12px; font-weight:700; text-decoration:none;">🏠 Về trang chủ</a>
+                                </div>
+                            </div>
+                        `;
+                        return;
+                    }
+                } catch (_) {
+                    sessionStorage.removeItem(lastPaidKey);
+                }
+            }
+
+            box.dataset.showingPaid = "0";
             box.innerHTML = `<span style="color:#94a3b8;">Chưa có món nào đang chế biến tại Bàn #${tableId}.</span>`;
             return;
         }
+
+        // Lưu lại ID đơn đang phục vụ để tự phát hiện ngay khi Thu ngân xác nhận thanh toán thành công
+        box.dataset.showingPaid = "0";
+        sessionStorage.setItem(trackedKey, String(orders[0].id));
+        sessionStorage.removeItem(lastPaidKey);
+
         const stMap = {
             PENDING: "⏳ Chờ Lễ tân xác nhận chuyển Bếp",
             CONFIRMED: "✅ Đã chuyển xuống Bếp",
@@ -957,10 +1209,11 @@ async function refreshGuestTableTracker(tableId) {
                 </div>
             `;
             }).join("")}
-            <button type="button" onclick="window.requestTablePayment(${orders[0].id}, ${tableId})" style="margin-top:8px; width:100%; padding:9px; border-radius:8px; border:0; background:#16a34a; color:#fff; font-weight:700; cursor:pointer;">
+            <button type="button" id="requestPaymentBtn" onclick="window.requestTablePayment(${orders[0].id}, ${tableId})" style="margin-top:8px; width:100%; padding:9px; border-radius:8px; border:0; background:#16a34a; color:#fff; font-weight:700; cursor:pointer;">
                 💳 Gọi nhân viên thanh toán (Tiền mặt / QR)
             </button>
         `;
+        syncPaymentRequestButtonUI(tableId);
     } catch (e) {
         console.warn("Load live table tracker error:", e);
         box.innerHTML = `
@@ -973,13 +1226,27 @@ async function refreshGuestTableTracker(tableId) {
 }
 
 window.requestTablePayment = async function(orderId, tableId) {
+    if (isRequestingPayment) return;
+    const rem = getRemainingPaymentCooldown(tableId);
+    if (rem > 0) {
+        showToast(`Bạn vừa gửi yêu cầu thanh toán rồi. Vui lòng đợi ${rem} giây nếu cần gọi lại nhé!`);
+        syncPaymentRequestButtonUI(tableId);
+        return;
+    }
+
+    isRequestingPayment = true;
+    syncPaymentRequestButtonUI(tableId);
     try {
         const res = await api(`/api/orders/${orderId}/request-payment`, {
             method: "POST",
             body: JSON.stringify({ tableId })
         });
+        sessionStorage.setItem(getPaymentCooldownKey(tableId), String(Date.now() + 60000));
         showToast(res.message || "Đã gửi yêu cầu thanh toán tới Thu ngân!");
     } catch (err) {
         showToast(err.message || "Không thể gửi yêu cầu thanh toán lúc này.");
+    } finally {
+        isRequestingPayment = false;
+        syncPaymentRequestButtonUI(tableId);
     }
 };

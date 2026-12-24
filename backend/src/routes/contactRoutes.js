@@ -72,6 +72,19 @@ router.get('/notifications/role/:role', verifyToken, isHostOrStaffOrAdmin, async
     }
 });
 
+// Đánh dấu đã xử lý tất cả thông báo liên hệ (Admin)
+router.put('/notifications/read-all-contacts', verifyToken, isAdmin, async (req, res) => {
+    try {
+        await Notification.update(
+            { isRead: true },
+            { where: { type: 'SYSTEM', isRead: false } }
+        );
+        res.json({ message: 'Đã đánh dấu tất cả liên hệ khách hàng là đã đọc' });
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
+});
+
 // Đánh dấu đã xử lý thông báo
 router.put('/notifications/:id/read', verifyToken, isHostOrStaffOrAdmin, async (req, res) => {
     try {

@@ -20,40 +20,34 @@
             </div>
             <div>
               <h1 class="admin-brand-title">FutureSushi</h1>
-              <p class="admin-brand-subtitle">Nhân viên Phục vụ</p>
+              <p class="admin-brand-subtitle">Quầy Thu Ngân (Cashier)</p>
             </div>
           </div>
           <div class="admin-system-status">
             <span class="status-pulse-dot"></span>
-            <span>Đang trực ca phục vụ</span>
+            <span>Đang trực ca Thu ngân</span>
           </div>
         </div>
 
         <nav class="admin-sidebar-nav" aria-label="Navigation">
           <section class="admin-sidebar-section">
-            <div class="admin-sidebar-section-title">CHỨC NĂNG PHỤC VỤ</div>
+            <div class="admin-sidebar-section-title">CHỨC NĂNG THU NGÂN</div>
             <a class="nav-item" href="staff.html">
               <span class="nav-item-main">
-                <span class="nav-icon-box"><i class="fa-solid fa-receipt"></i></span>
-                <span class="nav-label">Quản lý đơn hàng</span>
+                <span class="nav-icon-box"><i class="fa-solid fa-cash-register"></i></span>
+                <span class="nav-label">Đơn hàng & Thu tiền</span>
               </span>
             </a>
             <a class="nav-item" href="staff-tables.html">
               <span class="nav-item-main">
                 <span class="nav-icon-box"><i class="fa-solid fa-table-cells"></i></span>
-                <span class="nav-label">Quản lý bàn</span>
-              </span>
-            </a>
-            <a class="nav-item" href="staff-reservations.html">
-              <span class="nav-item-main">
-                <span class="nav-icon-box"><i class="fa-solid fa-calendar-check"></i></span>
-                <span class="nav-label">Quản lý đặt bàn</span>
+                <span class="nav-label">Sơ đồ bàn & Thanh toán</span>
               </span>
             </a>
             <a class="nav-item active" href="staff-points.html">
               <span class="nav-item-main">
                 <span class="nav-icon-box"><i class="fa-solid fa-coins"></i></span>
-                <span class="nav-label">Quản lý tích điểm</span>
+                <span class="nav-label">Tích điểm thành viên</span>
               </span>
             </a>
           </section>
@@ -108,7 +102,7 @@
                   Tích điểm theo đơn hàng
                 </h3>
                 <p class="dashboard-panel-copy" style="margin:0.3rem 0 0; font-size:0.85rem; color:#64748b">
-                  Nhập số điện thoại khách hàng và mã đơn hàng đã thanh toán để tự động cộng điểm thưởng (tương đương 5% giá trị hóa đơn).
+                  Nhập số điện thoại khách hàng và mã đơn hàng đã thanh toán để tự động cộng điểm thưởng (tương đương <strong>1%</strong> giá trị hóa đơn; tối thiểu 10 điểm/đơn).
                 </p>
               </div>
             </div>
@@ -133,7 +127,7 @@
 
               <div>
                 <button type="submit" class="btn btn-primary" style="height:46px; padding:0 1.5rem; font-weight:800; border-radius:12px; display:inline-flex; align-items:center; gap:0.5rem; white-space:nowrap">
-                  <i class="fa-solid fa-plus-circle"></i> Tích điểm hóa đơn (5%)
+                  <i class="fa-solid fa-plus-circle"></i> Tích điểm hóa đơn (1%)
                 </button>
               </div>
             </form>
@@ -170,7 +164,7 @@
                     <th style="padding:0.85rem 1rem">Khách hàng</th>
                     <th style="padding:0.85rem 1rem">Số điện thoại</th>
                     <th style="padding:0.85rem 1rem">Email</th>
-                    <th style="padding:0.85rem 1rem">Cộng / Trừ điểm</th>
+                    <th style="padding:0.85rem 1rem">Cộng điểm</th>
                     <th style="padding:0.85rem 1rem; text-align:right">Điểm tích lũy</th>
                   </tr>
                 </thead>
@@ -224,17 +218,9 @@
             </div>
           </div>
 
-          <!-- Operation Toggle -->
-          <div>
-            <label style="display:block; font-size:0.83rem; font-weight:700; color:#334155; margin-bottom:0.45rem">Thao tác</label>
-            <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.6rem; background:#f1f5f9; padding:0.35rem; border-radius:14px">
-              <button type="button" id="toggle-type-add" class="point-type-btn" data-type="add" style="height:42px; border-radius:10px; font-size:0.88rem; font-weight:800; border:none; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:0.4rem; background:#ffffff; color:#15803d; box-shadow:0 2px 6px rgba(0,0,0,0.06); transition:all 0.15s">
-                <i class="fa-solid fa-plus-circle"></i> Cộng thêm điểm
-              </button>
-              <button type="button" id="toggle-type-deduct" class="point-type-btn" data-type="deduct" style="height:42px; border-radius:10px; font-size:0.88rem; font-weight:800; border:none; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:0.4rem; background:transparent; color:#64748b; transition:all 0.15s">
-                <i class="fa-solid fa-minus-circle"></i> Trừ bớt điểm
-              </button>
-            </div>
+          <!-- Policy Note (Chỉ cộng dồn xét hạng, không trừ điểm) -->
+          <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:12px; padding:0.75rem 1rem; font-size:0.82rem; color:#166534; font-weight:600">
+            <i class="fa-solid fa-circle-info" style="margin-right:0.35rem"></i> Điểm tích lũy chỉ cộng dồn để xét thăng hạng thành viên & mở khóa Voucher (không trừ điểm).
           </div>
 
           <!-- Points Input Field -->
@@ -263,7 +249,7 @@
       </div>
     </div>
 
-    <script src="./js/uiDialog.js?v=1.0.0"></script>
-    <script src="./staff.js?v=2.0.0"></script>
+    <script src="./js/uiDialog.js?v=2.3.0"></script>
+    <script src="./staff.js?v=2.3.0"></script>
   </body>
 </html>

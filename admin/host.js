@@ -245,14 +245,13 @@ async function openHostOrderModal(table) {
   document.getElementById('hostOrderNote').value = '';
   document.getElementById('hostOrderSearch').value = '';
 
-  if (productsList.length === 0) {
-    try {
-      const prods = await api('/api/products?available=true');
-      productsList = Array.isArray(prods) ? prods : [];
-    } catch (e) {
-      toast('Không tải được danh sách món: ' + e.message);
-      return;
-    }
+  // Luôn tải lại danh sách món còn bán mới nhất từ server để tránh chọn nhầm món Bếp vừa Báo hết
+  try {
+    const prods = await api('/api/products?available=true');
+    productsList = Array.isArray(prods) ? prods : [];
+  } catch (e) {
+    toast('Không tải được danh sách món: ' + e.message, 'danger');
+    return;
   }
   renderHostOrderDishes();
   document.getElementById('hostOrderModal').style.display = 'flex';

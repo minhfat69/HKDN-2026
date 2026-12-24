@@ -35,8 +35,17 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     if (timeInput && !timeInput.value) {
         const nextHour = new Date(Date.now() + 90 * 60 * 1000);
-        const hh = String(Math.min(21, Math.max(9, nextHour.getHours()))).padStart(2, "0");
+        const hh = String(Math.min(21, Math.max(8, nextHour.getHours()))).padStart(2, "0");
         timeInput.value = `${hh}:00`;
+    }
+    if (timeInput) {
+        timeInput.min = "08:00";
+        timeInput.max = "21:00";
+        timeInput.addEventListener("change", () => {
+            if (!isWithinBookingHours(timeInput.value)) {
+                showToast("⏰ Nhà hàng chỉ nhận đặt bàn trong khung giờ 08:00 – 21:00 hàng ngày!");
+            }
+        });
     }
 
     const phoneInput = document.getElementById("phone");
@@ -226,9 +235,35 @@ async function checkBookingPhoneMember(phoneStr) {
             CREATE RESERVATION
 ==================================================*/
 
+function isWithinBookingHours(timeStr) {
+    const match = String(timeStr || "").trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (!match) return false;
+    const mins = Number(match[1]) * 60 + Number(match[2]);
+    return mins >= 8 * 60 && mins <= 21 * 60;
+}
+
+let isSubmittingBooking = false;
+
 async function submitBooking(e) {
     e.preventDefault();
+    if (isSubmittingBooking) return;
     hideConflictBox();
+
+    const dateVal = document.getElementById("reservationDate").value;
+    const timeVal = document.getElementById("reservationTime").value;
+    if (!isWithinBookingHours(timeVal)) {
+        showToast("⏰ Nhà hàng chỉ nhận đặt bàn trong khung giờ làm việc 08:00 – 21:00! Vui lòng chọn lại giờ.");
+        document.getElementById("reservationTime")?.focus();
+        return;
+    }
+
+    const submitBtn = bookingForm.querySelector('button[type="submit"]');
+    const origBtnText = submitBtn ? submitBtn.innerHTML : "";
+    isSubmittingBooking = true;
+    if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Đang gửi đặt bàn...`;
+    }
 
     const user = JSON.parse(localStorage.getItem(USER_KEY) || "null");
     const effectiveUserId = user?.id || matchedMemberForBooking?.id || null;
@@ -237,7 +272,7 @@ async function submitBooking(e) {
     const body = {
         guestName: document.getElementById("fullName").value.trim(),
         guestPhone: document.getElementById("phone").value.trim(),
-        reservationTime: `${document.getElementById("reservationDate").value} ${document.getElementById("reservationTime").value}:00`,
+        reservationTime: `${dateVal} ${timeVal}:00`,
         numberOfGuests: Number(document.getElementById("numberOfGuests").value),
         table_id: chosenTableId ? Number(chosenTableId) : undefined,
         note: document.getElementById("note").value.trim(),
@@ -269,8 +304,8 @@ async function submitBooking(e) {
         }
 
         showToast(data.message || "Đặt bàn thành công!");
-        const savedDate = document.getElementById("reservationDate").value;
-        const savedTime = document.getElementById("reservationTime").value;
+        const savedDate = dateVal;
+        const savedTime = timeVal;
         const savedPhone = body.guestPhone;
         bookingForm.reset();
 
@@ -288,6 +323,12 @@ async function submitBooking(e) {
     } catch (error) {
         console.error(error);
         showToast(error.message || "Lỗi kết nối máy chủ.");
+    } finally {
+        isSubmittingBooking = false;
+        if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.innerHTML = origBtnText || "Đặt bàn ngay";
+        }
     }
 }
 

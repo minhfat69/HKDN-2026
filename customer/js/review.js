@@ -193,3 +193,29 @@ function renderStars(number) {
 
 updateStars();
 loadReviews();
+
+// Khi điều hướng từ nút "Đánh giá trải nghiệm bữa ăn" (review.html#write-review) -> cuộn thẳng vào khung đánh giá
+function scrollToWriteReviewIfNeeded() {
+    if (window.location.hash !== "#write-review") return;
+    const target = document.getElementById("write-review") || document.getElementById("reviewForm");
+    if (!target) return;
+
+    const doScroll = () => {
+        const headerOffset = window.innerWidth <= 992 ? 132 : 96;
+        const top = Math.max(0, target.getBoundingClientRect().top + window.scrollY - headerOffset);
+        window.scrollTo({ top, behavior: "smooth" });
+        target.classList.add("review-focus-highlight");
+        setTimeout(() => target.classList.remove("review-focus-highlight"), 2200);
+    };
+
+    // Chờ header nạp động xong để tính đúng chiều cao
+    setTimeout(doScroll, 220);
+    setTimeout(doScroll, 600);
+}
+
+if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", scrollToWriteReviewIfNeeded);
+} else {
+    scrollToWriteReviewIfNeeded();
+}
+window.addEventListener("hashchange", scrollToWriteReviewIfNeeded);

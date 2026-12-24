@@ -114,6 +114,15 @@ exports.createReservation = async (req, res, next) => {
             return res.status(400).json({ message: "Thời gian đặt bàn phải ở trong tương lai! Không thể đặt lịch cho thời điểm đã qua." });
         }
 
+        // Rào chặt giờ làm việc & nhận đặt bàn: 08:00 sáng – 21:00 tối (8:00 AM – 9:00 PM)
+        const totalMinutes = startTime.getHours() * 60 + startTime.getMinutes();
+        if (totalMinutes < 8 * 60 || totalMinutes > 21 * 60) {
+            await t.rollback();
+            return res.status(400).json({
+                message: "Nhà hàng chỉ làm việc và nhận đặt bàn trong khung giờ 08:00 – 21:00 hàng ngày! Vui lòng chọn lại giờ trong khung 08:00 – 21:00."
+            });
+        }
+
         // 2. Kiểm tra trùng bàn trong cùng khung giờ (±2h)
         const occupiedTableIds = await getOverlappingTableIds(startTime, 2, null, t);
         const nowDiffMins = (startTime.getTime() - Date.now()) / 60000;

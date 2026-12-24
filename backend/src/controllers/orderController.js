@@ -37,11 +37,31 @@ async function awardLoyaltyPointsForOrder(order, t) {
     }
     return { earnedPoints, totalPoints: nextPoints, tier: nextTier };
 }
+exports.awardLoyaltyPointsForOrder = awardLoyaltyPointsForOrder;
+
+// Chống spam click đặt món & gọi thanh toán từ phía khách hàng
+const recentQrOrderMap = new Map();       // tableId -> timestamp (chặn click lặp trong 4s)
+const recentPaymentReqMap = new Map();    // orderId -> timestamp (chặn spam gọi thu ngân trong 60s)
 
 exports.createOrder = async (req, res, next) => {
     const t = await sequelize.transaction();
     try {
-        const { table_id, items, note, used_points, voucherCode, customerPhone, customerType } = req.body;
+        const { table_id, items, note, used_points, voucherCode, customerPhone, customerType, source } = req.body;
+
+        // Chống khách bấm liên tiếp nút "Gửi đơn xuống Bếp" nhiều lần trong 4 giây
+        const isCustomerQrReq = String(source || '').toUpperCase() === 'CUSTOMER_QR' ||
+            !['ADMIN', 'STAFF', 'HOST', 'KITCHEN'].includes(String(req.user?.role || '').toUpperCase());
+        if (isCustomerQrReq && table_id) {
+            const key = `tbl_${table_id}`;
+            const lastTs = recentQrOrderMap.get(key) || 0;
+            if (Date.now() - lastTs < 4000) {
+                await t.rollback();
+                return res.status(429).json({
+                    message: "Bạn vừa gửi đơn xong! Vui lòng đợi vài giây trước khi gửi lượt gọi món tiếp theo."
+                });
+            }
+            recentQrOrderMap.set(key, Date.now());
+        }
         // Xác định user_id: hỗ trợ chọn Khách vãng lai (GUEST) hoặc Thành viên (qua user_id, SĐT, hoặc Token khách hàng)
         let user_id = null;
         if (String(customerType || '').toUpperCase() === 'GUEST') {
@@ -175,7 +195,9 @@ exports.createOrder = async (req, res, next) => {
             }
         }
 
-        const finalPrice = Math.max(0, totalPrice - discountAmount);
+        const taxableAmount = Math.max(0, totalPrice - discountAmount);
+        const vatAmount = Math.round(taxableAmount * 0.08);
+        const finalPrice = taxableAmount + vatAmount;
         const callerRole = String(req.user?.role || '').toUpperCase();
         const isStaffCreated = ['ADMIN', 'STAFF', 'HOST', 'KITCHEN'].includes(callerRole) && req.body.source !== 'CUSTOMER_QR';
         // Khách tự đặt qua Web/QR -> trạng thái PENDING_APPROVAL để Lễ tân/Thu ngân duyệt trước khi đẩy xuống Bếp KDS
@@ -231,7 +253,9 @@ exports.createOrder = async (req, res, next) => {
                     }
                 }
 
-                const mergedFinalPrice = Math.max(0, mergedTotalPrice - mergedDiscount);
+                const mergedTaxable = Math.max(0, mergedTotalPrice - mergedDiscount);
+                const mergedVatAmount = Math.round(mergedTaxable * 0.08);
+                const mergedFinalPrice = mergedTaxable + mergedVatAmount;
                 const mergedNote = [existingActiveOrder.note, note].filter(Boolean).join(' | ');
                 const nextOrderStatus = isStaffCreated
                     ? (String(existingActiveOrder.status).toUpperCase() === 'READY' ? 'CONFIRMED' : existingActiveOrder.status)
@@ -242,6 +266,8 @@ exports.createOrder = async (req, res, next) => {
                     customerPhone: resolvedCustomerPhone || existingActiveOrder.customerPhone,
                     totalPrice: mergedTotalPrice,
                     discountAmount: mergedDiscount,
+                    vatRate: 8,
+                    vatAmount: mergedVatAmount,
                     finalPrice: mergedFinalPrice,
                     note: mergedNote || existingActiveOrder.note,
                     status: nextOrderStatus,
@@ -280,6 +306,8 @@ exports.createOrder = async (req, res, next) => {
             customerPhone: resolvedCustomerPhone || null,
             totalPrice,
             discountAmount,
+            vatRate: 8,
+            vatAmount,
             finalPrice,
             note,
             status: initialOrderStatus,
@@ -402,6 +430,15 @@ exports.updateOrderStatus = async (req, res, next) => {
         const oldStatus = String(order.status).toUpperCase();
         const newStatus = String(status).toUpperCase();
 
+        // Lễ tân (HOST) chỉ được phép hủy đơn (từ chối đơn khách tự gọi QR), không được đổi trạng thái chế biến của Bếp
+        const callerRole = String(req.user?.role || '').toUpperCase();
+        if (callerRole === 'HOST' && newStatus !== 'CANCELLED') {
+            await t.rollback();
+            return res.status(403).json({
+                message: "Lễ tân chỉ được phép hủy đơn chờ duyệt, không thể đổi trạng thái chế biến của Bếp."
+            });
+        }
+
         // Nếu chuyển sang CANCELLED và trước đó chưa CANCELLED -> Hoàn lại số lượng tồn kho
         if (newStatus === 'CANCELLED' && oldStatus !== 'CANCELLED') {
             for (const item of order.OrderItems || []) {
@@ -521,18 +558,21 @@ exports.cancelOrderItemFromKitchen = async (req, res, next) => {
             }
         }
 
-        // Ghi log vào bảng VoidLog và Ca thu ngân đang mở (nếu có)
+        // Đánh dấu món bị hủy (giữ lại bản ghi để ghi nhận VoidLog hợp lệ, không mất lịch sử)
+        await targetItem.update({ status: 'CANCELLED' }, { transaction: t });
+
+        // Ghi log vào bảng VoidLog (đúng schema order_item_id, authorizedBy) và Ca thu ngân đang mở
         try {
             const { VoidLog, Shift } = require('../models');
+            const adminFallback = !req.user?.id ? await User.findOne({ where: { role: 'ADMIN' }, transaction: t }) : null;
+            const authorizerId = req.user?.id || adminFallback?.id || 1;
             if (typeof VoidLog?.create === 'function') {
                 await VoidLog.create({
-                    order_id: order.id,
-                    product_id: targetItem.product_id,
-                    productName,
-                    quantity: canceledQty,
-                    voidAmount: canceledAmount,
+                    order_item_id: targetItem.id,
                     type: 'VOID',
-                    reason: `[BẾP HỦY MÓN] ${cleanReason}`
+                    reason: `[BẾP HỦY MÓN] ${cleanReason}`,
+                    quantity: canceledQty,
+                    authorizedBy: authorizerId
                 }, { transaction: t });
             }
             if (typeof Shift?.findOne === 'function') {
@@ -544,15 +584,18 @@ exports.cancelOrderItemFromKitchen = async (req, res, next) => {
                     await openShift.update({ note: nextNote }, { transaction: t });
                 }
             }
-        } catch (_) {}
+        } catch (logErr) {
+            console.warn("VoidLog/Shift write warning:", logErr.message);
+        }
 
-        const remainingItems = (order.OrderItems || []).filter(oi => oi.id !== targetItem.id);
-        await targetItem.destroy({ transaction: t });
+        const remainingItems = (order.OrderItems || []).filter(oi =>
+            oi.id !== targetItem.id && String(oi.status || '').toUpperCase() !== 'CANCELLED'
+        );
 
         const cancelLogNote = `[Bếp hủy món: ${productName} x${canceledQty} - ${cleanReason}]`;
         const nextOrderNote = order.note ? `${order.note} | ${cancelLogNote}` : cancelLogNote;
 
-        // Nếu đơn chỉ có đúng 1 món đó -> Hủy luôn cả đơn hàng
+        // Nếu đơn không còn món nào hoạt động -> Hủy luôn cả đơn hàng
         if (remainingItems.length === 0) {
             await order.update({
                 status: 'CANCELLED',
@@ -573,12 +616,23 @@ exports.cancelOrderItemFromKitchen = async (req, res, next) => {
             });
         }
 
-        // Nếu đơn vẫn còn các món khác -> Tính lại tổng tiền đơn
+        // Nếu đơn vẫn còn các món khác -> Tính lại tổng tiền đơn & đồng bộ lại trạng thái đơn tổng thể
         const nextTotalPrice = remainingItems.reduce((sum, oi) => sum + Number(oi.totalPrice || (Number(oi.unitPrice || 0) * Number(oi.quantity || 1))), 0);
         const nextDiscount = Math.min(Number(order.discountAmount || 0), nextTotalPrice);
         const nextFinalPrice = Math.max(0, nextTotalPrice - nextDiscount);
 
+        const remainingStatuses = remainingItems.map(oi => String(oi.status || 'WAITING').toUpperCase());
+        let nextOrderStatus = order.status;
+        if (remainingStatuses.every(s => s === 'DONE' || s === 'SERVED')) {
+            nextOrderStatus = 'READY';
+        } else if (remainingStatuses.some(s => s === 'COOKING' || s === 'DONE' || s === 'SERVED')) {
+            nextOrderStatus = 'PREPARING';
+        } else if (remainingStatuses.every(s => s === 'WAITING')) {
+            nextOrderStatus = 'CONFIRMED';
+        }
+
         await order.update({
+            status: nextOrderStatus,
             totalPrice: nextTotalPrice,
             discountAmount: nextDiscount,
             finalPrice: nextFinalPrice,
@@ -627,6 +681,66 @@ exports.getCurrentOrderByTable = async (req, res, next) => {
     }
 };
 
+// Khách tại bàn kiểm tra xem đơn hàng vừa theo dõi đã được Thu ngân thanh toán thành công chưa để hiện thông báo cảm ơn
+exports.getTablePaymentStatus = async (req, res, next) => {
+    try {
+        const { tableId } = req.params;
+        const { orderId } = req.query || {};
+
+        let order = null;
+        if (orderId) {
+            order = await Order.findOne({
+                where: { id: Number(orderId), table_id: Number(tableId) },
+                include: [{ model: RestaurantTable, as: 'RestaurantTable' }]
+            });
+        }
+
+        if (!order || String(order.paymentStatus || '').toUpperCase() !== 'PAID') {
+            return res.json({ paid: false });
+        }
+
+        const finalPrice = Number(order.finalPrice || order.totalPrice || 0);
+        const isMember = Boolean(order.user_id);
+        const pointsEarned = isMember && finalPrice > 0 ? Math.max(10, Math.round(finalPrice * 0.01)) : 0;
+
+        return res.json({
+            paid: true,
+            orderId: order.id,
+            tableNumber: order.RestaurantTable?.tableNumber || Number(tableId),
+            finalPrice,
+            paymentMethod: order.paymentMethod || 'CASH',
+            paidAt: order.updated_at || new Date(),
+            isMember,
+            pointsEarned
+        });
+    } catch (error) {
+        console.error("Get Table Payment Status Error:", error);
+        next(error);
+    }
+};
+
+function resolvePaymentMethodAndCode(rawMethod, orderNote) {
+    const upper = String(rawMethod || 'CASH').trim().toUpperCase();
+    const payosMatches = String(orderNote || '').match(/\[PAYOS:(\d+)\]/g);
+    const lastPayosCode = payosMatches && payosMatches.length
+        ? payosMatches[payosMatches.length - 1].replace(/\D/g, '')
+        : null;
+
+    if (upper === 'CASH') {
+        return { method: 'CASH', payosCode: null };
+    }
+    if (upper === 'PAYOS' || upper === 'VIETQR') {
+        return { method: 'PAYOS', payosCode: lastPayosCode };
+    }
+    if (['BANK_TRANSFER', 'TRANSFER', 'BANKING', 'QR', 'QR_TRANSFER'].includes(upper)) {
+        if (lastPayosCode) {
+            return { method: 'PAYOS', payosCode: lastPayosCode };
+        }
+        return { method: 'QR_TRANSFER', payosCode: null };
+    }
+    return { method: upper, payosCode: lastPayosCode };
+}
+
 exports.payAllOrdersByTable = async (req, res, next) => {
     const t = await sequelize.transaction();
     try {
@@ -653,26 +767,22 @@ exports.payAllOrdersByTable = async (req, res, next) => {
             });
         }
 
-        const orderIds = orders.map(o => o.id);
-
-        await Order.update({
-            paymentStatus: 'PAID',
-            status: 'COMPLETED',
-            paymentMethod: paymentMethod || 'CASH'
-        }, {
-            where: { id: orderIds },
-            transaction: t
-        });
-
-        // Lưu thông tin thanh toán vào bảng payments
+        // Cập nhật từng đơn và lưu vào bảng payments (phân loại đúng CASH / PAYOS / QR_TRANSFER)
         for (const o of orders) {
-            const txnCode = `PAY-TBL${tableId}-${o.id}-${Date.now()}`;
+            const { method: resolvedMethod, payosCode } = resolvePaymentMethodAndCode(paymentMethod, o.note);
+            await o.update({
+                paymentStatus: 'PAID',
+                status: 'COMPLETED',
+                paymentMethod: resolvedMethod
+            }, { transaction: t });
+
+            const txnCode = payosCode ? `PAYOS-${payosCode}` : `PAY-TBL${tableId}-${o.id}-${Date.now()}`;
             const [pRecord, created] = await Payment.findOrCreate({
                 where: { order_id: o.id },
                 defaults: {
                     order_id: o.id,
                     amount: o.finalPrice,
-                    paymentMethod: paymentMethod || 'CASH',
+                    paymentMethod: resolvedMethod,
                     transactionCode: txnCode,
                     status: 'SUCCESS',
                     paidAt: new Date()
@@ -682,7 +792,8 @@ exports.payAllOrdersByTable = async (req, res, next) => {
             if (!created) {
                 await pRecord.update({
                     amount: o.finalPrice,
-                    paymentMethod: paymentMethod || 'CASH',
+                    paymentMethod: resolvedMethod,
+                    transactionCode: txnCode,
                     status: 'SUCCESS',
                     paidAt: new Date()
                 }, { transaction: t });
@@ -757,12 +868,14 @@ exports.payOrder = async (req, res, next) => {
             return res.status(400).json({ message: "Đơn hàng còn món chưa hoàn thành chế biến, chưa thể thanh toán!" });
         }
 
-        // Nếu Thu ngân áp thêm / đổi Mã Voucher ngay trong Modal Thanh toán -> xác thực & tính lại tổng tiền
+        // Nếu Thu ngân áp thêm / đổi Mã Voucher ngay trong Modal Thanh toán -> xác thực & tính lại tổng tiền (bao gồm VAT 8%)
         let finalTotalPrice = Number(order.totalPrice || 0);
         let finalDiscountAmount = Number(order.discountAmount || 0);
         let finalVoucherId = order.voucher_id;
         let finalVoucherCode = order.voucherCode;
-        let requiredAmount = Number(order.finalPrice ?? order.totalPrice ?? 0);
+        const baseTaxable = Math.max(0, finalTotalPrice - finalDiscountAmount);
+        let finalVatAmount = Number(order.vatAmount || 0) > 0 ? Number(order.vatAmount) : Math.round(baseTaxable * 0.08);
+        let requiredAmount = baseTaxable + finalVatAmount;
 
         if (voucherCode !== undefined && String(voucherCode || '').trim() !== '') {
             const cleanCode = String(voucherCode).trim().toUpperCase();
@@ -807,14 +920,16 @@ exports.payOrder = async (req, res, next) => {
                     vDisc = Number(voucher.discountValue || 0);
                 }
                 finalDiscountAmount = tierDisc + vDisc;
-                requiredAmount = Math.max(0, finalTotalPrice - finalDiscountAmount);
+                const nextTaxable = Math.max(0, finalTotalPrice - finalDiscountAmount);
+                finalVatAmount = Math.round(nextTaxable * 0.08);
+                requiredAmount = nextTaxable + finalVatAmount;
                 finalVoucherId = voucher.id;
                 finalVoucherCode = voucher.code;
                 await voucher.update({ usedCount: Number(voucher.usedCount || 0) + 1 }, { transaction: t });
             }
         }
 
-        const method = String(paymentMethod || 'CASH').toUpperCase();
+        const { method, payosCode } = resolvePaymentMethodAndCode(paymentMethod, order.note);
 
         // Kiểm tra tiền khách đưa khi thanh toán TIỀN MẶT (chặn số âm & thiếu tiền)
         if (method === 'CASH') {
@@ -845,6 +960,8 @@ exports.payOrder = async (req, res, next) => {
             status: 'COMPLETED',
             paymentMethod: method,
             discountAmount: finalDiscountAmount,
+            vatRate: 8,
+            vatAmount: finalVatAmount,
             finalPrice: requiredAmount,
             voucher_id: finalVoucherId,
             voucherCode: finalVoucherCode
@@ -856,14 +973,14 @@ exports.payOrder = async (req, res, next) => {
             { where: { order_id: order.id, status: ['WAITING', 'COOKING', 'DONE', 'PENDING_APPROVAL'] }, transaction: t }
         );
 
-        // Lưu thông tin thanh toán vào bảng payments
-        const txnCode = `PAY-${order.id}-${Date.now()}`;
+        // Lưu thông tin thanh toán vào bảng payments (phân loại đúng CASH / PAYOS / QR_TRANSFER)
+        const txnCode = payosCode ? `PAYOS-${payosCode}` : `PAY-${order.id}-${Date.now()}`;
         const [pRecord, created] = await Payment.findOrCreate({
             where: { order_id: order.id },
             defaults: {
                 order_id: order.id,
                 amount: order.finalPrice,
-                paymentMethod: paymentMethod || 'CASH',
+                paymentMethod: method,
                 transactionCode: txnCode,
                 status: 'SUCCESS',
                 paidAt: new Date()
@@ -873,7 +990,8 @@ exports.payOrder = async (req, res, next) => {
         if (!created) {
             await pRecord.update({
                 amount: order.finalPrice,
-                paymentMethod: paymentMethod || 'CASH',
+                paymentMethod: method,
+                transactionCode: txnCode,
                 status: 'SUCCESS',
                 paidAt: new Date()
             }, { transaction: t });
@@ -920,16 +1038,28 @@ exports.payOrder = async (req, res, next) => {
     }
 };
 
-// Khách hàng tại bàn bấm "Gọi nhân viên thanh toán" -> Đẩy thông báo realtime về giao diện Thu ngân
+// Khách hàng tại bàn bấm "Gọi nhân viên thanh toán" -> Đẩy thông báo realtime về giao diện Thu ngân (chống spam 60s)
 exports.requestPayment = async (req, res, next) => {
     try {
         const { id } = req.params;
+        const reqKey = `payreq_${id}`;
+        const lastReq = recentPaymentReqMap.get(reqKey) || 0;
+        const elapsedMs = Date.now() - lastReq;
+        if (elapsedMs < 60000) {
+            const waitSec = Math.ceil((60000 - elapsedMs) / 1000);
+            return res.status(429).json({
+                message: `Yêu cầu thanh toán cho Đơn #${id} đã được gửi trước đó. Vui lòng đợi ${waitSec} giây trước khi gửi lại!`
+            });
+        }
+
         const order = await Order.findByPk(id, {
             include: [{ model: RestaurantTable, as: 'RestaurantTable' }]
         });
         if (!order) {
             return res.status(404).json({ message: "Không tìm thấy đơn hàng" });
         }
+        recentPaymentReqMap.set(reqKey, Date.now());
+
         const tableNum = order.RestaurantTable?.tableNumber || order.table_id || 'Mang đi';
         const amount = Number(order.finalPrice ?? order.totalPrice ?? 0);
         if (Notification && typeof Notification.create === 'function') {

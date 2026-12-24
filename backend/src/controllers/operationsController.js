@@ -298,25 +298,40 @@ exports.previewDiscount = async (req, res) => {
         }
 
         const totalDiscount = tierDiscount + voucherDiscount;
-        const vatAmount = Math.round(Math.max(0, amount - totalDiscount) * 0.08);
-        const finalPrice = Math.max(0, amount - totalDiscount);
+        const taxableAmount = Math.max(0, amount - totalDiscount);
+        const vatAmount = Math.round(taxableAmount * 0.08);
+        const finalPrice = taxableAmount + vatAmount;
 
-        res.json({ subtotal: amount, tierName: user ? tierName : 'GUEST', tierDiscount, voucherDiscount, totalDiscount, vatAmount, finalPrice, memberInfo, appliedVoucher });
+        res.json({ subtotal: amount, tierName: user ? tierName : 'GUEST', tierDiscount, voucherDiscount, totalDiscount, vatRate: 8, vatAmount, finalPrice, memberInfo, appliedVoucher });
     } catch (err) {
         res.status(500).json({ message: err.message });
     }
 };
 
 exports.getAllVouchers = async (req, res) => {
-    const { user_id, phone } = req.query || {};
+    const { user_id, phone, includeSecret } = req.query || {};
+    const callerRole = String(req.user?.role || '').toUpperCase();
+    const canSeeSecret = includeSecret === 'true' && ['ADMIN', 'STAFF'].includes(callerRole);
+
     const list = await Voucher.findAll({ order: [['id', 'DESC']] });
-    const enriched = await Promise.all(list.map(async v => {
+    const visibleList = canSeeSecret
+        ? list
+        : list.filter(v => !Boolean(v.isSecret));
+
+    const enriched = await Promise.all(visibleList.map(async v => {
         const plain = typeof v.toJSON === 'function' ? v.toJSON() : v;
         const rule = getVoucherTierRule(plain);
         const alreadyUsed = (user_id || phone)
             ? await hasCustomerUsedVoucher(plain.code, user_id, phone).catch(() => false)
             : false;
-        return { ...plain, minTier: rule.requiredTier, requiredTier: rule.requiredTier, tierNote: rule.tierNote, alreadyUsed };
+        return {
+            ...plain,
+            isSecret: Boolean(plain.isSecret),
+            minTier: rule.requiredTier,
+            requiredTier: rule.requiredTier,
+            tierNote: rule.tierNote,
+            alreadyUsed
+        };
     }));
     res.json(enriched);
 };
@@ -325,10 +340,13 @@ exports.createVoucher = async (req, res) => {
     try {
         const allowedTiers = ['ALL', 'MEMBER', 'SILVER', 'GOLD', 'VIP'];
         const rawTier = String(req.body.minTier || 'ALL').trim().toUpperCase();
+        const rawSecret = req.body.isSecret;
+        const isSecret = rawSecret === true || rawSecret === 'true' || rawSecret === 'on' || rawSecret === 1 || rawSecret === '1';
         const payload = {
             ...req.body,
             code: String(req.body.code || '').trim().toUpperCase(),
-            minTier: allowedTiers.includes(rawTier) ? rawTier : 'ALL'
+            minTier: allowedTiers.includes(rawTier) ? rawTier : 'ALL',
+            isSecret
         };
         const created = await Voucher.create(payload);
         res.status(201).json(created);
@@ -656,15 +674,221 @@ exports.saveRecipe = async (req, res) => {
     const t = await sequelize.transaction();
     try {
         const { product_id, ingredient_id, amountRequired } = req.body;
+        const amt = Number(amountRequired);
+        if (!product_id || !ingredient_id || !Number.isFinite(amt) || amt <= 0) {
+            await t.rollback();
+            return res.status(400).json({ message: 'Vui lòng chọn món ăn, nguyên liệu và nhập định lượng > 0!' });
+        }
         const [rec, created] = await Recipe.findOrCreate({
             where: { product_id, ingredient_id },
-            defaults: { amountRequired: Number(amountRequired) },
+            defaults: { amountRequired: amt },
             transaction: t
         });
-        if (!created) await rec.update({ amountRequired: Number(amountRequired) }, { transaction: t });
+        if (!created) await rec.update({ amountRequired: amt }, { transaction: t });
         await syncProductMetricsFromRecipes(t);
         await t.commit();
         res.json({ message: 'Đã lưu công thức định lượng (Recipe) & tự động tính lại Số suất + Giá vốn (COGS)!', data: rec });
+    } catch (err) {
+        await t.rollback();
+        res.status(400).json({ message: err.message });
+    }
+};
+
+exports.deleteRecipe = async (req, res) => {
+    const t = await sequelize.transaction();
+    try {
+        const rec = await Recipe.findByPk(req.params.id, { transaction: t });
+        if (!rec) {
+            await t.rollback();
+            return res.status(404).json({ message: 'Không tìm thấy dòng công thức định lượng!' });
+        }
+        await rec.destroy({ transaction: t });
+        await syncProductMetricsFromRecipes(t);
+        await t.commit();
+        res.json({ message: 'Đã xóa định lượng công thức & đồng bộ lại tồn kho món ăn!' });
+    } catch (err) {
+        await t.rollback();
+        res.status(400).json({ message: err.message });
+    }
+};
+
+exports.updateIngredient = async (req, res) => {
+    const t = await sequelize.transaction();
+    try {
+        const ing = await Ingredient.findByPk(req.params.id, { transaction: t });
+        if (!ing) {
+            await t.rollback();
+            return res.status(404).json({ message: 'Không tìm thấy nguyên liệu trong kho!' });
+        }
+
+        const { barcode, name, unit, costPerUnit, minThreshold, totalQuantity } = req.body;
+        const nextName = name !== undefined ? String(name).trim() : ing.name;
+        const nextBarcode = barcode !== undefined ? String(barcode).trim() : ing.barcode;
+        const nextUnit = unit !== undefined ? String(unit).trim() : ing.unit;
+        const nextCost = costPerUnit !== undefined ? Number(costPerUnit) : Number(ing.costPerUnit || 0);
+        const nextMin = minThreshold !== undefined ? Number(minThreshold) : Number(ing.minThreshold || 0);
+
+        if (!nextName || !nextBarcode || !nextUnit) {
+            await t.rollback();
+            return res.status(400).json({ message: 'Tên nguyên liệu, mã Barcode và đơn vị không được để trống!' });
+        }
+        if (!Number.isFinite(nextCost) || nextCost < 0 || !Number.isFinite(nextMin) || nextMin < 0) {
+            await t.rollback();
+            return res.status(400).json({ message: 'Giá vốn và ngưỡng cảnh báo phải là số >= 0!' });
+        }
+
+        const updateFields = {
+            barcode: nextBarcode,
+            name: nextName,
+            unit: nextUnit,
+            costPerUnit: nextCost,
+            minThreshold: nextMin
+        };
+
+        // Nếu Admin điều chỉnh trực tiếp tổng tồn kho -> đồng bộ lại lô FEFO để không lệch sổ kho
+        if (totalQuantity !== undefined && totalQuantity !== '' && totalQuantity !== null) {
+            const targetQty = Number(totalQuantity);
+            if (!Number.isFinite(targetQty) || targetQty < 0) {
+                await t.rollback();
+                return res.status(400).json({ message: 'Số lượng tồn kho phải là số >= 0!' });
+            }
+            const batches = await InventoryBatch.findAll({
+                where: { ingredient_id: ing.id },
+                order: [['expDate', 'ASC'], ['id', 'ASC']],
+                transaction: t
+            });
+            const currentSum = batches.reduce((s, b) => s + Number(b.quantityRemaining || 0), 0);
+            let diff = targetQty - currentSum;
+
+            if (batches.length === 0 && targetQty > 0) {
+                const today = new Date().toISOString().slice(0, 10);
+                const nextWeek = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
+                await InventoryBatch.create({
+                    ingredient_id: ing.id,
+                    batchCode: `ADJ-${nextBarcode}-${Date.now().toString().slice(-4)}`,
+                    quantityImported: targetQty,
+                    quantityRemaining: targetQty,
+                    unitCost: nextCost,
+                    mfgDate: today,
+                    expDate: nextWeek
+                }, { transaction: t });
+            } else if (diff > 0 && batches.length > 0) {
+                const latestBatch = batches[batches.length - 1];
+                await latestBatch.update({
+                    quantityRemaining: Number(latestBatch.quantityRemaining || 0) + diff,
+                    quantityImported: Math.max(Number(latestBatch.quantityImported || 0), Number(latestBatch.quantityRemaining || 0) + diff)
+                }, { transaction: t });
+            } else if (diff < 0) {
+                let toReduce = Math.abs(diff);
+                for (const b of batches) {
+                    if (toReduce <= 0) break;
+                    const rem = Number(b.quantityRemaining || 0);
+                    const take = Math.min(rem, toReduce);
+                    await b.update({ quantityRemaining: rem - take }, { transaction: t });
+                    toReduce -= take;
+                }
+            }
+            updateFields.totalQuantity = targetQty;
+        }
+
+        await ing.update(updateFields, { transaction: t });
+        await syncProductMetricsFromRecipes(t);
+        await t.commit();
+        res.json({ message: `Đã cập nhật nguyên liệu "${nextName}" & tự động đồng bộ Số suất + Giá vốn (COGS)!`, data: ing });
+    } catch (err) {
+        await t.rollback();
+        res.status(400).json({ message: err.message });
+    }
+};
+
+exports.deleteIngredient = async (req, res) => {
+    const t = await sequelize.transaction();
+    try {
+        const ing = await Ingredient.findByPk(req.params.id, { transaction: t });
+        if (!ing) {
+            await t.rollback();
+            return res.status(404).json({ message: 'Không tìm thấy nguyên liệu cần xóa!' });
+        }
+        const ingName = ing.name;
+        await Recipe.destroy({ where: { ingredient_id: ing.id }, transaction: t });
+        const { InventoryTransaction } = require('../models');
+        if (InventoryTransaction && typeof InventoryTransaction.destroy === 'function') {
+            await InventoryTransaction.destroy({ where: { ingredient_id: ing.id }, transaction: t });
+        }
+        await InventoryBatch.destroy({ where: { ingredient_id: ing.id }, transaction: t });
+        await ing.destroy({ transaction: t });
+        await syncProductMetricsFromRecipes(t);
+        await t.commit();
+        res.json({ message: `Đã xóa nguyên liệu "${ingName}" cùng các lô FEFO & công thức liên quan!` });
+    } catch (err) {
+        await t.rollback();
+        res.status(400).json({ message: err.message });
+    }
+};
+
+exports.updateBatch = async (req, res) => {
+    const t = await sequelize.transaction();
+    try {
+        const batch = await InventoryBatch.findByPk(req.params.id, { transaction: t });
+        if (!batch) {
+            await t.rollback();
+            return res.status(404).json({ message: 'Không tìm thấy lô hàng FEFO!' });
+        }
+        const { batchCode, quantityRemaining, unitCost, mfgDate, expDate } = req.body;
+        const nextRem = quantityRemaining !== undefined ? Number(quantityRemaining) : Number(batch.quantityRemaining || 0);
+        const nextCost = unitCost !== undefined ? Number(unitCost) : Number(batch.unitCost || 0);
+        if (!Number.isFinite(nextRem) || nextRem < 0 || !Number.isFinite(nextCost) || nextCost < 0) {
+            await t.rollback();
+            return res.status(400).json({ message: 'Số lượng còn lại và giá vốn lô hàng phải >= 0!' });
+        }
+
+        await batch.update({
+            batchCode: batchCode ? String(batchCode).trim() : batch.batchCode,
+            quantityRemaining: nextRem,
+            unitCost: nextCost,
+            mfgDate: mfgDate || batch.mfgDate,
+            expDate: expDate || batch.expDate
+        }, { transaction: t });
+
+        // Tự động cộng lại tổng tồn kho của nguyên liệu cha từ tất cả các lô FEFO
+        const allBatches = await InventoryBatch.findAll({ where: { ingredient_id: batch.ingredient_id }, transaction: t });
+        const sumRemaining = allBatches.reduce((s, b) => s + Number(b.quantityRemaining || 0), 0);
+        const parentIng = await Ingredient.findByPk(batch.ingredient_id, { transaction: t });
+        if (parentIng) {
+            await parentIng.update({ totalQuantity: sumRemaining, costPerUnit: nextCost > 0 ? nextCost : parentIng.costPerUnit }, { transaction: t });
+        }
+
+        await syncProductMetricsFromRecipes(t);
+        await t.commit();
+        res.json({ message: `Đã cập nhật lô ${batch.batchCode} & tự động đồng bộ tổng tồn kho (${sumRemaining})!`, data: batch });
+    } catch (err) {
+        await t.rollback();
+        res.status(400).json({ message: err.message });
+    }
+};
+
+exports.deleteBatch = async (req, res) => {
+    const t = await sequelize.transaction();
+    try {
+        const batch = await InventoryBatch.findByPk(req.params.id, { transaction: t });
+        if (!batch) {
+            await t.rollback();
+            return res.status(404).json({ message: 'Không tìm thấy lô hàng cần xóa!' });
+        }
+        const ingId = batch.ingredient_id;
+        const code = batch.batchCode;
+        await batch.destroy({ transaction: t });
+
+        const allBatches = await InventoryBatch.findAll({ where: { ingredient_id: ingId }, transaction: t });
+        const sumRemaining = allBatches.reduce((s, b) => s + Number(b.quantityRemaining || 0), 0);
+        const parentIng = await Ingredient.findByPk(ingId, { transaction: t });
+        if (parentIng) {
+            await parentIng.update({ totalQuantity: sumRemaining }, { transaction: t });
+        }
+
+        await syncProductMetricsFromRecipes(t);
+        await t.commit();
+        res.json({ message: `Đã xóa lô ${code} & cập nhật lại tổng tồn kho còn ${sumRemaining}!` });
     } catch (err) {
         await t.rollback();
         res.status(400).json({ message: err.message });

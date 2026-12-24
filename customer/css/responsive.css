@@ -17,23 +17,31 @@
 
 @media (max-width: 992px) {
     .header {
-        padding: 0 18px;
-        height: 72px;
-        gap: 10px;
+        padding: 0 14px;
+        height: 66px;
+        gap: 8px;
+        box-sizing: border-box;
+        overflow: hidden;
+    }
+
+    .logo {
+        min-width: 0;
+        flex-shrink: 1;
+        gap: 8px;
     }
 
     .logo img {
-        width: 42px;
-        height: 42px;
+        width: 38px;
+        height: 38px;
     }
 
     .logo span {
-        font-size: 21px;
+        font-size: 19px;
     }
 
     .logo span::after {
-        margin-top: 5px;
-        width: 32px;
+        margin-top: 4px;
+        width: 28px;
     }
 
     /* MP-01: Mobile navigation drawer + hamburger button */
@@ -41,12 +49,12 @@
         display: inline-flex !important;
         align-items: center;
         justify-content: center;
-        width: 40px;
-        height: 40px;
+        width: 36px;
+        height: 36px;
         border-radius: 10px;
         background: rgba(255, 255, 255, 0.1);
         color: #ffffff;
-        font-size: 20px;
+        font-size: 18px;
         cursor: pointer;
         flex-shrink: 0;
     }
@@ -54,7 +62,7 @@
     .header nav {
         display: none;
         position: fixed;
-        top: 72px;
+        top: 66px;
         left: 0;
         right: 0;
         background: rgba(15, 15, 16, 0.98);
@@ -86,25 +94,38 @@
     }
 
     .user-box {
-        gap: 8px;
+        gap: 7px;
         min-width: 0;
-        flex-shrink: 1;
+        flex-shrink: 0;
+        align-items: center;
     }
 
     .user-box #username {
         display: none;
     }
 
+    .user-box .settings-link {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+    }
+
     .user-box i {
-        width: 36px;
-        height: 36px;
+        width: 34px;
+        height: 34px;
         font-size: 14px;
     }
 
     .logout-btn {
-        padding: 8px 14px;
-        font-size: 13px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 8px 12px;
+        font-size: 12.5px;
+        line-height: 1;
         white-space: nowrap;
+        flex-shrink: 0;
     }
 
     /* MP-02: Hero 1 cột, height tự động, không đè mục kế tiếp */
@@ -175,39 +196,77 @@
 
 @media (max-width: 640px) {
     .header {
-        padding: 0 12px;
-        height: 68px;
+        padding: 0 10px;
+        height: 60px;
+        gap: 6px;
     }
 
     .header nav {
-        top: 68px;
+        top: 60px;
     }
 
     .logo a {
-        gap: 8px;
+        gap: 6px;
     }
 
     .logo img {
-        width: 34px;
-        height: 34px;
+        width: 30px;
+        height: 30px;
     }
 
     .logo span {
-        font-size: 17px;
+        font-size: 14.5px;
+        letter-spacing: 0;
+    }
+
+    .logo span::after {
+        display: none;
+    }
+
+    .header-tier-sep {
+        display: none !important;
+    }
+
+    .user-box {
+        gap: 6px;
     }
 
     .user-box .points-header {
         min-width: auto !important;
-        height: 34px !important;
+        height: 30px !important;
+        padding: 0 8px !important;
+        gap: 4px !important;
+        background: rgba(250, 204, 21, 0.12) !important;
+        border: 1px solid rgba(250, 204, 21, 0.25) !important;
+        border-radius: 99px !important;
     }
 
-    .user-box .points-header #headerPoints {
+    .user-box .points-header > i {
         font-size: 12px !important;
     }
 
+    .user-box .points-header #headerPoints {
+        font-size: 11.5px !important;
+    }
+
+    .user-box i {
+        width: 30px;
+        height: 30px;
+        font-size: 13px;
+    }
+
     .logout-btn {
-        padding: 7px 11px;
-        font-size: 12px;
+        padding: 7px 10px;
+        font-size: 11.5px;
+        border-radius: 99px;
+        line-height: 1;
+    }
+
+    .menu-toggle {
+        width: 32px;
+        height: 32px;
+        font-size: 15px;
+        border-radius: 8px;
     }
 
     .section,
@@ -277,17 +336,224 @@
     }
 }
 
+.mobile-only-nav-link {
+    display: none;
+}
+
+@media (max-width: 992px) {
+    .mobile-only-nav-link {
+        display: flex !important;
+        align-items: center;
+        gap: 8px;
+    }
+}
+
 @media (max-width: 380px) {
+    .header {
+        padding: 0 8px;
+        gap: 4px;
+    }
+
     .logo span {
-        font-size: 15px;
+        font-size: 13px;
+    }
+
+    .user-box {
+        gap: 4px;
+    }
+
+    .user-box .points-header {
+        padding: 0 6px !important;
+    }
+
+    .user-box .points-header #headerPoints {
+        font-size: 11px !important;
     }
 
     .user-box .settings-link {
-        display: none;
+        display: inline-flex !important;
+    }
+
+    .user-box i {
+        width: 28px;
+        height: 28px;
+        font-size: 12px;
     }
 
     .logout-btn {
-        padding: 6px 9px;
-        font-size: 11.5px;
+        padding: 6px 8px;
+        font-size: 11px;
+    }
+
+    .menu-toggle {
+        width: 30px;
+        height: 30px;
+        font-size: 14px;
+    }
+}
+
+@media (max-width: 340px) {
+    .logo span {
+        display: none;
+    }
+}
+
+/*==================================================
+   MOBILE QUICK NAV STRIP (Đánh giá, Liên hệ, Giới thiệu luôn dễ thấy)
+==================================================*/
+.mobile-quick-nav {
+    display: none;
+}
+
+@media (max-width: 992px) {
+    .mobile-quick-nav {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        position: fixed;
+        top: 66px;
+        left: 0;
+        right: 0;
+        z-index: 997;
+        padding: 8px 12px;
+        background: rgba(16, 16, 20, 0.96);
+        backdrop-filter: blur(12px);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+    }
+
+    .mobile-quick-nav::-webkit-scrollbar {
+        display: none;
+    }
+
+    .mobile-quick-nav a {
+        flex-shrink: 0;
+        white-space: nowrap;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 7px 12px;
+        border-radius: 99px;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: #e4e4e7;
+        background: rgba(255, 255, 255, 0.07);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        text-decoration: none;
+        touch-action: manipulation;
+        transition: background 0.2s, border-color 0.2s, color 0.2s;
+    }
+
+    .mobile-quick-nav a i {
+        font-size: 12px;
+        color: #facc15;
+    }
+
+    .mobile-quick-nav a.nav-active {
+        background: linear-gradient(135deg, #d62828, #ef4444);
+        border-color: rgba(255, 255, 255, 0.25);
+        color: #ffffff;
+        box-shadow: 0 4px 12px rgba(214, 40, 40, 0.35);
+    }
+
+    .mobile-quick-nav a.nav-active i {
+        color: #ffffff;
+    }
+
+    /* Đẩy nội dung và menu hamburger xuống dưới thanh điều hướng nhanh để không che tiêu đề */
+    .header nav {
+        top: 114px !important;
+    }
+
+    body {
+        padding-top: 46px;
+    }
+}
+
+@media (max-width: 640px) {
+    .mobile-quick-nav {
+        top: 60px;
+        padding: 7px 10px;
+    }
+
+    .header nav {
+        top: 106px !important;
+    }
+}
+
+/*==================================================
+   MOBILE STABILITY: CHỐNG AUTO-ZOOM & TRÀN NGANG
+==================================================*/
+html,
+body {
+    max-width: 100%;
+    overflow-x: clip;
+}
+
+@media (max-width: 992px) {
+    .menu-layout,
+    .booking-layout,
+    .review-layout,
+    .contact-layout,
+    .setting-layout,
+    .about-grid,
+    .chefs-grid {
+        grid-template-columns: 1fr !important;
+        gap: 20px !important;
+    }
+
+    .cart-panel {
+        position: static !important;
+        width: 100% !important;
+        max-width: 100% !important;
+    }
+
+    .menu-toolbar {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+    }
+
+    .menu-toolbar input,
+    .menu-toolbar select {
+        width: 100% !important;
+        min-width: 0 !important;
+    }
+}
+
+@media (max-width: 768px) {
+    /* font-size >= 16px ngăn Safari iOS & Mobile Chrome tự động phóng to khi bật bàn phím */
+    input:not([type="checkbox"]):not([type="radio"]),
+    select,
+    textarea {
+        font-size: 16px !important;
+    }
+
+    button,
+    a,
+    .btn {
+        touch-action: manipulation;
+    }
+
+    .card,
+    .booking-form,
+    .booking-history,
+    .review-form,
+    .review-info,
+    .review-card,
+    .contact-form,
+    .setting-panel,
+    .product-card,
+    .faq-item {
+        min-width: 0;
+        max-width: 100%;
+        box-sizing: border-box;
+    }
+
+    #cancelReservationModal > div {
+        max-height: 90dvh;
+        overflow-y: auto;
     }
 }
