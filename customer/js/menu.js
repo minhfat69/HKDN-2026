@@ -1064,7 +1064,7 @@ function showPaymentThankYouModal(info) {
                 ` : ""}
             </div>
             <div style="display:grid; gap:9px;">
-                <a href="review.html" class="btn btn-primary" style="display:flex; align-items:center; justify-content:center; gap:8px; text-decoration:none; width:100%;">
+                <a href="review.html#write-review" class="btn btn-primary" style="display:flex; align-items:center; justify-content:center; gap:8px; text-decoration:none; width:100%;">
                     <i class="fa-solid fa-star"></i> Đánh giá trải nghiệm bữa ăn
                 </a>
                 <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
@@ -1130,7 +1130,7 @@ async function refreshGuestTableTracker(tableId) {
                                 Cảm ơn Quý khách đã dùng bữa tại <strong>FutureSuShi</strong>! Hẹn gặp lại Quý khách 🍣✨
                             </div>
                             <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
-                                <a href="review.html" style="padding:6px 12px; border-radius:8px; background:#d62828; color:#fff; font-size:12px; font-weight:700; text-decoration:none;">⭐ Gửi đánh giá</a>
+                                <a href="review.html#write-review" style="padding:6px 12px; border-radius:8px; background:#d62828; color:#fff; font-size:12px; font-weight:700; text-decoration:none;">⭐ Gửi đánh giá</a>
                                 <a href="index.html" style="padding:6px 12px; border-radius:8px; background:#334155; color:#fff; font-size:12px; font-weight:700; text-decoration:none;">🏠 Về trang chủ</a>
                             </div>
                         </div>

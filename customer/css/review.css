@@ -29,6 +29,15 @@
     border-radius: var(--radius);
 
     box-shadow: var(--shadow);
+
+    scroll-margin-top: 135px;
+
+    transition: box-shadow .35s ease, border-color .35s ease;
+}
+
+.review-form.review-focus-highlight {
+    border-color: rgba(250, 204, 21, 0.75);
+    box-shadow: 0 0 0 3px rgba(250, 204, 21, 0.25), var(--shadow);
 }
 
 .review-form form {
