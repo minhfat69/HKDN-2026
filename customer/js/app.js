@@ -265,6 +265,7 @@ function updateHeader() {
     }
 
 }
+window.updateHeader = updateHeader;
 
 
 
@@ -448,7 +449,7 @@ async function loadHeader() {
     try {
 
         const response =
-            await fetch("./header.html");
+            await fetch("./header.html?v=2.6.0");
 
         if (!response.ok) {
 
@@ -496,7 +497,12 @@ if (
 function setupMobileNav() {
     const toggleBtn = document.getElementById("mobileMenuToggle");
     const nav = document.getElementById("mainNav") || document.querySelector(".header nav");
+    const headerEl = document.querySelector(".header");
     if (!toggleBtn || !nav) return;
+
+    if (headerEl) {
+        headerEl.style.overflow = "visible";
+    }
 
     const closeMenu = () => {
         nav.classList.remove("mobile-open");
@@ -506,7 +512,9 @@ function setupMobileNav() {
     };
 
     toggleBtn.addEventListener("click", (e) => {
+        e.preventDefault();
         e.stopPropagation();
+        if (headerEl) headerEl.style.overflow = "visible";
         const isOpen = nav.classList.toggle("mobile-open");
         toggleBtn.setAttribute("aria-expanded", String(isOpen));
         const icon = toggleBtn.querySelector("i");
