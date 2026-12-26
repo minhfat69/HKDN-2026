@@ -196,6 +196,12 @@ function updateHeader() {
     const loginBtn =
         document.getElementById("loginBtn");
 
+    const settingsLink =
+        document.querySelector(".settings-link");
+
+    const pointsHeader =
+        document.getElementById("pointsHeader");
+
 
     /*==================================================
                     CHƯA ĐĂNG NHẬP
@@ -204,19 +210,24 @@ function updateHeader() {
     if (!user) {
 
         if (username) {
-
             username.textContent = "Khách";
+            username.style.removeProperty("display");
+            username.onclick = null;
+        }
 
+        if (pointsHeader) {
+            pointsHeader.style.setProperty("display", "none", "important");
+        }
+
+        if (settingsLink) {
+            settingsLink.style.setProperty("display", "none", "important");
         }
 
         if (loginBtn) {
-
+            loginBtn.style.removeProperty("display");
             loginBtn.textContent = "Đăng nhập";
-
             loginBtn.href = "login.html";
-
             loginBtn.onclick = null;
-
         }
 
         return;
@@ -225,33 +236,32 @@ function updateHeader() {
 
     /*==================================================
                     ĐÃ ĐĂNG NHẬP
+       Header chỉ giữ Điểm + Cài đặt/Tài khoản gọn đẹp;
+       Đăng xuất thực hiện bên trong trang Tài khoản (setting.html)
     ==================================================*/
 
     if (username) {
-
         username.textContent =
             user.fullName ||
             user.username ||
             "Khách";
-
+        username.style.cursor = "pointer";
+        username.title = "Mở trang tài khoản";
+        username.onclick = () => { window.location.href = "setting.html"; };
     }
 
+    if (pointsHeader) {
+        pointsHeader.style.removeProperty("display");
+    }
+
+    if (settingsLink) {
+        settingsLink.style.removeProperty("display");
+        settingsLink.title = `Tài khoản: ${user.fullName || user.username || "Thành viên"}`;
+    }
 
     if (loginBtn) {
-
-        loginBtn.textContent =
-            "Đăng xuất";
-
-        loginBtn.href = "#";
-
-        loginBtn.onclick = function (event) {
-
-            event.preventDefault();
-
-            logout();
-
-        };
-
+        loginBtn.style.setProperty("display", "none", "important");
+        loginBtn.onclick = null;
     }
 
 }

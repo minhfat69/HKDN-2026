@@ -21,6 +21,7 @@
     max-width:460px;
 
     background:#fff;
+    color:#111827;
 
     border-radius:20px;
 
@@ -57,6 +58,8 @@
 .login-card h1{
 
     text-align:center;
+
+    color:#111827;
 
     margin:20px 0 10px;
 
@@ -102,6 +105,8 @@
 
     background:#f3f3f3;
 
+    color:#1f2937;
+
     transition:.3s;
 
     font-weight:600;
@@ -136,19 +141,27 @@
 
     font-weight:600;
 
+    color:#1f2937;
+
 }
 
 .form-group input{
+
+    width:100%;
 
     padding:14px;
 
     border-radius:12px;
 
-    border:1px solid #ddd;
+    border:1px solid #d1d5db;
+
+    background:#ffffff;
+
+    color:#111827;
 
     outline:none;
 
-    font-size:15px;
+    font-size:16px;
 
     transition:.3s;
 
@@ -200,24 +213,28 @@
 
 @media(max-width:576px){
 
+.login-page{
+    padding:20px 14px;
+}
+
 .login-card{
-
-padding:25px;
-
+    padding:24px 18px;
+    border-radius:16px;
 }
 
 .login-logo{
-
-width:70px;
-height:70px;
-font-size:32px;
-
+    width:64px;
+    height:64px;
+    font-size:30px;
 }
 
 .login-card h1{
+    font-size:24px;
+}
 
-font-size:28px;
-
+.login-card p{
+    font-size:13.5px;
+    margin-bottom:20px;
 }
 
 }
