@@ -1,12 +1,14 @@
-import { TOKEN_KEY, USER_KEY, API_BASE_URL, RESERVATION_STATUS_MAP } from './js/config.js?v=2.4.0';
-import { formatCurrency, formatDateTime, formatNumber, escapeHtml, userInitials, statusChip, tableStatusClass, orderStatusClass, paymentStatusClass, reservationStatusClass } from './js/utils.js?v=2.4.0';
-import { api } from './js/api.js?v=2.4.0';
-import { renderReservationsGrid } from './js/views/reservationsView.js?v=2.4.0';
-import { renderOrdersGrid, generatePayOSQRUrl, getOrderTableInfo } from './js/views/ordersView.js?v=2.4.0';
-import { renderTablesFloorGrid } from './js/views/tablesView.js?v=2.4.0';
-import { renderProductsGrid } from './js/views/productsView.js?v=2.4.0';
-import { renderUsersGrid } from './js/views/usersView.js?v=2.4.0';
-import { renderPaymentsGrid, classifyPaymentMethod, extractPayOSCode } from './js/views/paymentsView.js?v=2.4.0';
+import { TOKEN_KEY, USER_KEY, API_BASE_URL, RESERVATION_STATUS_MAP } from './js/config.js?v=2.6.0';
+import { formatCurrency, formatDateTime, formatNumber, escapeHtml, userInitials, statusChip, tableStatusClass, orderStatusClass, paymentStatusClass, reservationStatusClass } from './js/utils.js?v=2.6.0';
+import { api } from './js/api.js?v=2.6.0';
+import { renderReservationsGrid } from './js/views/reservationsView.js?v=2.6.0';
+import { renderOrdersGrid, generatePayOSQRUrl, getOrderTableInfo } from './js/views/ordersView.js?v=2.6.0';
+import { renderTablesFloorGrid } from './js/views/tablesView.js?v=2.6.0';
+import { renderProductsGrid } from './js/views/productsView.js?v=2.6.0';
+import { renderUsersGrid } from './js/views/usersView.js?v=2.6.0';
+import { renderPaymentsGrid, classifyPaymentMethod, extractPayOSCode } from './js/views/paymentsView.js?v=2.6.0';
+
+const asList = value => (Array.isArray(value) ? value : []);
 
 const VIEW_META = {
   overview: {
@@ -463,7 +465,7 @@ function startAdminAutoRefresh() {
       const next = captureMaxIds();
 
       if (prev.reservation > 0 && next.reservation > prev.reservation) {
-        const newRes = (state.data.reservations || []).find(r => Number(r.id) === next.reservation);
+        const newRes = asList(state.data.reservations).find(r => Number(r.id) === next.reservation);
         toast('info', '🔔 Có khách đặt bàn mới!', `Đặt bàn #${next.reservation}${newRes?.customerName ? ` — ${newRes.customerName}` : ''} (${newRes?.guestCount || newRes?.number_of_guests || 2} khách).`);
       }
       if (prev.order > 0 && next.order > prev.order) {
@@ -473,7 +475,7 @@ function startAdminAutoRefresh() {
         toast('info', '⭐ Có đánh giá mới!', `Khách hàng vừa gửi đánh giá #${next.review}.`);
       }
       if (prev.contact > 0 && next.contact > prev.contact) {
-        const newContact = (state.data.contacts || []).find(c => Number(c.id) === next.contact);
+        const newContact = asList(state.data.contacts).find(c => Number(c.id) === next.contact);
         toast('info', '📩 Có liên hệ / góp ý mới!', newContact?.title || `Khách hàng vừa gửi liên hệ #${next.contact}.`);
       }
 
@@ -481,7 +483,10 @@ function startAdminAutoRefresh() {
       if (!isUserInteractingWithForm()) {
         render();
       }
-    } catch (_) {
+    } catch (err) {
+      if (err?.status === 401) {
+        handleAuthError(err);
+      }
       // Bỏ qua lỗi mạng tạm thời trong background sync
     } finally {
       adminAutoRefreshBusy = false;
@@ -567,18 +572,31 @@ async function loadAllData() {
     requests.contacts = api('/api/contact');
   }
 
+  const ARRAY_KEYS = new Set([
+    'categories', 'products', 'tables', 'reservations', 'orders',
+    'payments', 'inventory', 'recipes', 'vouchers', 'users', 'contacts'
+  ]);
+  let authError = null;
+
   const entries = await Promise.all(
     Object.entries(requests).map(async ([key, promise]) => {
       try {
         return [key, await promise];
       } catch (error) {
-        return [key, { __error: error.message }];
+        if (error?.status === 401 && !authError) {
+          authError = error;
+        }
+        return [key, ARRAY_KEYS.has(key) ? [] : { __error: error.message }];
       }
     })
   );
 
+  if (authError) {
+    throw authError;
+  }
+
   for (const [key, value] of entries) {
-    state.data[key] = value;
+    state.data[key] = ARRAY_KEYS.has(key) ? asList(value) : value;
   }
   if (state.data.networkInfo && state.data.networkInfo.lanHttpOrigin) {
     window.__lanBaseUrl = state.data.networkInfo.lanHttpOrigin;
@@ -763,10 +781,10 @@ function render() {
               <span>${new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}</span>
             </div>
             ${(() => {
-              const unreadContacts = (state.data.contacts || []).filter(c => !c.isRead).length;
-              const pendingOrdersCnt = (state.data.orders || []).filter(o => String(o.status).toUpperCase() === 'PENDING' || (o.OrderItems || []).some(i => String(i.status).toUpperCase() === 'PENDING_APPROVAL')).length;
-              const pendingResCnt = (state.data.reservations || []).filter(r => String(r.status).toUpperCase() === 'PENDING').length;
-              const lowStockCnt = (state.data.products || []).filter(p => Number(p.stock ?? 0) <= 5 || p.isAvailable === false).length;
+              const unreadContacts = asList(state.data.contacts).filter(c => !c.isRead).length;
+              const pendingOrdersCnt = asList(state.data.orders).filter(o => String(o.status).toUpperCase() === 'PENDING' || asList(o.OrderItems).some(i => String(i.status).toUpperCase() === 'PENDING_APPROVAL')).length;
+              const pendingResCnt = asList(state.data.reservations).filter(r => String(r.status).toUpperCase() === 'PENDING').length;
+              const lowStockCnt = asList(state.data.products).filter(p => Number(p.stock ?? 0) <= 5 || p.isAvailable === false).length;
               const totalAlerts = unreadContacts + pendingOrdersCnt + pendingResCnt + lowStockCnt;
               return `
                 <button type="button" class="admin-noti-btn" data-action="open-contacts-modal" title="Hộp thư Liên hệ & Góp ý khách hàng (${unreadContacts} chưa đọc)" style="border:none; cursor:pointer; position:relative; margin-right:4px">
@@ -940,16 +958,16 @@ function navItem(view) {
 
   let countBadge = '';
   if (view === 'orders') {
-    const pending = (state.data.orders || []).filter(o => String(o.status).toUpperCase() === 'PENDING').length;
+    const pending = asList(state.data.orders).filter(o => String(o.status).toUpperCase() === 'PENDING').length;
     if (pending > 0) countBadge = `<span class="nav-badge badge-rose">${pending} mới</span>`;
   } else if (view === 'kitchen') {
-    const cooking = (state.data.orders || []).filter(o => ['PENDING', 'CONFIRMED', 'PREPARING'].includes(String(o.status).toUpperCase())).length;
+    const cooking = asList(state.data.orders).filter(o => ['PENDING', 'CONFIRMED', 'PREPARING'].includes(String(o.status).toUpperCase())).length;
     if (cooking > 0) countBadge = `<span class="nav-badge badge-rose">${cooking} đơn</span>`;
   } else if (view === 'reservations') {
-    const pending = (state.data.reservations || []).filter(r => String(r.status).toUpperCase() === 'PENDING').length;
+    const pending = asList(state.data.reservations).filter(r => String(r.status).toUpperCase() === 'PENDING').length;
     if (pending > 0) countBadge = `<span class="nav-badge badge-amber">${pending} chờ</span>`;
   } else if (view === 'tables') {
-    const occupied = (state.data.tables || []).filter(t => String(t.calculatedStatus || t.status).toUpperCase() === 'OCCUPIED').length;
+    const occupied = asList(state.data.tables).filter(t => String(t.calculatedStatus || t.status).toUpperCase() === 'OCCUPIED').length;
     if (occupied > 0) countBadge = `<span class="nav-badge badge-blue">${occupied} có khách</span>`;
   }
 
@@ -3299,12 +3317,12 @@ function renderModal() {
 function renderNotificationsModal() {
   const contacts = Array.isArray(state.data.contacts) ? state.data.contacts : [];
   const unreadContacts = contacts.filter(c => !c.isRead);
-  const pendingOrders = (state.data.orders || []).filter(o =>
+  const pendingOrders = asList(state.data.orders).filter(o =>
     String(o.status).toUpperCase() === 'PENDING' ||
-    (o.OrderItems || []).some(i => String(i.status).toUpperCase() === 'PENDING_APPROVAL')
+    asList(o.OrderItems).some(i => String(i.status).toUpperCase() === 'PENDING_APPROVAL')
   );
-  const pendingRes = (state.data.reservations || []).filter(r => String(r.status).toUpperCase() === 'PENDING');
-  const lowProducts = (state.data.products || []).filter(p => Number(p.stock ?? 0) <= 5 || p.isAvailable === false);
+  const pendingRes = asList(state.data.reservations).filter(r => String(r.status).toUpperCase() === 'PENDING');
+  const lowProducts = asList(state.data.products).filter(p => Number(p.stock ?? 0) <= 5 || p.isAvailable === false);
 
   return `
     <div class="modal-backdrop" data-action="close-modal">
