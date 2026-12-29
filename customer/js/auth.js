@@ -211,76 +211,46 @@ function requireLogin(){
 
 /*==================================================
             HEADER USER
+  (Ưu tiên dùng updateHeader chuẩn của app.js — không ghi đè để tránh hiện lại nút Đăng xuất)
 ==================================================*/
 
-function updateHeader(){
+if (typeof window.updateHeader !== "function") {
+    window.updateHeader = function updateHeader() {
+        const user = getCurrentUser();
+        const username = document.getElementById("username");
+        const loginBtn = document.getElementById("loginBtn");
+        const settingsLink = document.querySelector(".settings-link");
+        const pointsHeader = document.getElementById("pointsHeader");
 
-    const user = getCurrentUser();
-
-    const username = document.getElementById(
-
-        "username"
-
-    );
-
-    const loginBtn = document.getElementById(
-
-        "loginBtn"
-
-    );
-
-    if(username){
-
-        username.textContent =
-
-            user ?
-
-            user.fullName :
-
-            "Khách";
-
-    }
-
-    if(loginBtn){
-
-        if(user){
-
-            loginBtn.innerHTML =
-
-            "Đăng xuất";
-
-            loginBtn.onclick = logout;
-
+        if (!user) {
+            if (username) username.textContent = "Khách";
+            if (pointsHeader) pointsHeader.style.setProperty("display", "none", "important");
+            if (settingsLink) settingsLink.style.setProperty("display", "none", "important");
+            if (loginBtn) {
+                loginBtn.style.removeProperty("display");
+                loginBtn.textContent = "Đăng nhập";
+                loginBtn.href = "login.html";
+                loginBtn.onclick = null;
+            }
+            return;
         }
 
-        else{
-
-            loginBtn.innerHTML =
-
-            "Đăng nhập";
-
-            loginBtn.href =
-
-            "login.html";
-
+        if (username) username.textContent = user.fullName || user.username || "Khách";
+        if (pointsHeader) pointsHeader.style.removeProperty("display");
+        if (settingsLink) settingsLink.style.removeProperty("display");
+        if (loginBtn) {
+            loginBtn.style.setProperty("display", "none", "important");
+            loginBtn.onclick = null;
         }
-
-    }
-
+    };
 }
 
 /*==================================================
             AUTO LOGIN
 ==================================================*/
 
-document.addEventListener(
-
-    "DOMContentLoaded",
-
-    ()=>{
-
-        updateHeader();
-
+document.addEventListener("DOMContentLoaded", () => {
+    if (typeof window.updateHeader === "function") {
+        window.updateHeader();
     }
-
-);
+});

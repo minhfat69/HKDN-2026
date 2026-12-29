@@ -21,7 +21,7 @@
         height: 66px;
         gap: 8px;
         box-sizing: border-box;
-        overflow: hidden;
+        overflow: visible !important;
     }
 
     .logo {
@@ -59,20 +59,32 @@
         flex-shrink: 0;
     }
 
+    .user-box .menu-toggle i {
+        width: auto !important;
+        height: auto !important;
+        background: transparent !important;
+        border-radius: 0 !important;
+        font-size: 17px !important;
+    }
+
     .header nav {
         display: none;
-        position: fixed;
-        top: 66px;
+        position: absolute;
+        top: 100%;
         left: 0;
         right: 0;
-        background: rgba(15, 15, 16, 0.98);
-        border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        width: 100%;
+        max-height: calc(100dvh - 66px);
+        overflow-y: auto;
+        background: rgba(15, 15, 18, 0.98);
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.14);
         flex-direction: column;
         align-items: stretch;
-        gap: 0;
-        padding: 12px 18px 18px;
-        box-shadow: 0 16px 36px rgba(0, 0, 0, 0.55);
-        z-index: 998;
+        gap: 4px;
+        padding: 12px 16px 18px;
+        box-shadow: 0 18px 40px rgba(0, 0, 0, 0.65);
+        z-index: 1001;
     }
 
     .header nav.mobile-open {
@@ -111,7 +123,7 @@
         flex-shrink: 0;
     }
 
-    .user-box i {
+    .user-box .settings-link i {
         width: 34px;
         height: 34px;
         font-size: 14px;
@@ -202,7 +214,7 @@
     }
 
     .header nav {
-        top: 60px;
+        top: 100%;
     }
 
     .logo a {
@@ -249,15 +261,15 @@
         font-size: 11.5px !important;
     }
 
-    .user-box i {
-        width: 30px;
-        height: 30px;
-        font-size: 13px;
+    .user-box .settings-link i {
+        width: 32px;
+        height: 32px;
+        font-size: 14px;
     }
 
     .logout-btn {
-        padding: 7px 10px;
-        font-size: 11.5px;
+        padding: 7px 11px;
+        font-size: 12px;
         border-radius: 99px;
         line-height: 1;
     }
@@ -266,7 +278,30 @@
         width: 32px;
         height: 32px;
         font-size: 15px;
-        border-radius: 8px;
+        border-radius: 9px;
+    }
+
+    .user-box .menu-toggle i {
+        font-size: 15px !important;
+    }
+
+    /* Chống nút Chatbot FAB đè lên chân trang trên mobile */
+    .footer {
+        padding-bottom: 84px !important;
+    }
+
+    /* Toast căn trên giữa gọn gàng trên mobile, không đè nút Chatbot */
+    .toast {
+        top: 112px !important;
+        bottom: auto !important;
+        left: 12px !important;
+        right: 12px !important;
+        max-width: calc(100vw - 24px) !important;
+        text-align: center;
+        padding: 12px 16px !important;
+        font-size: 13.5px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
     }
 
     .section,
@@ -371,13 +406,13 @@
     }
 
     .user-box .settings-link {
-        display: inline-flex !important;
+        display: inline-flex;
     }
 
-    .user-box i {
-        width: 28px;
-        height: 28px;
-        font-size: 12px;
+    .user-box .settings-link i {
+        width: 30px;
+        height: 30px;
+        font-size: 13px;
     }
 
     .logout-btn {
@@ -462,9 +497,9 @@
         color: #ffffff;
     }
 
-    /* Đẩy nội dung và menu hamburger xuống dưới thanh điều hướng nhanh để không che tiêu đề */
+    /* Menu hamburger thả ngay dưới thanh header, đè gọn lên thanh điều hướng nhanh */
     .header nav {
-        top: 114px !important;
+        top: 100% !important;
     }
 
     body {
@@ -479,7 +514,7 @@
     }
 
     .header nav {
-        top: 106px !important;
+        top: 100% !important;
     }
 }
 

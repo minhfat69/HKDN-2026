@@ -23,7 +23,9 @@ export async function api(path, options = {}) {
 
   if (!response.ok) {
     const errorMsg = data?.message || data?.error || `HTTP error! Status: ${response.status}`;
-    throw new Error(errorMsg);
+    const err = new Error(errorMsg);
+    err.status = response.status;
+    throw err;
   }
 
   return data;
