@@ -137,6 +137,16 @@ function getOrderTableInfo(order, tables = []) {
     };
   }
 
+  if (String(order.orderType || '').toUpperCase() === 'DELIVERY') {
+    return {
+      tableNumber: null,
+      label: 'Giao hàng',
+      isTakeaway: true,
+      isDelivery: true,
+      displayBadge: '<span class="order-table-chip takeaway" style="background:#fef3c7; color:#b45309; border-color:#fcd34d"><i class="fa-solid fa-motorcycle"></i> Giao hàng</span>'
+    };
+  }
+
   return {
     tableNumber: null,
     label: 'Mang đi',

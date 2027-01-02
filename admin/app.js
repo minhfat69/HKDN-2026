@@ -1,12 +1,12 @@
-import { TOKEN_KEY, USER_KEY, API_BASE_URL, RESERVATION_STATUS_MAP } from './js/config.js?v=2.6.0';
-import { formatCurrency, formatDateTime, formatNumber, escapeHtml, userInitials, statusChip, tableStatusClass, orderStatusClass, paymentStatusClass, reservationStatusClass } from './js/utils.js?v=2.6.0';
-import { api } from './js/api.js?v=2.6.0';
-import { renderReservationsGrid } from './js/views/reservationsView.js?v=2.6.0';
-import { renderOrdersGrid, generatePayOSQRUrl, getOrderTableInfo } from './js/views/ordersView.js?v=2.6.0';
-import { renderTablesFloorGrid } from './js/views/tablesView.js?v=2.6.0';
-import { renderProductsGrid } from './js/views/productsView.js?v=2.6.0';
-import { renderUsersGrid } from './js/views/usersView.js?v=2.6.0';
-import { renderPaymentsGrid, classifyPaymentMethod, extractPayOSCode } from './js/views/paymentsView.js?v=2.6.0';
+import { TOKEN_KEY, USER_KEY, API_BASE_URL, RESERVATION_STATUS_MAP } from './js/config.js?v=2.7.0';
+import { formatCurrency, formatDateTime, formatNumber, escapeHtml, userInitials, statusChip, tableStatusClass, orderStatusClass, paymentStatusClass, reservationStatusClass } from './js/utils.js?v=2.7.0';
+import { api } from './js/api.js?v=2.7.0';
+import { renderReservationsGrid } from './js/views/reservationsView.js?v=2.7.0';
+import { renderOrdersGrid, generatePayOSQRUrl, getOrderTableInfo } from './js/views/ordersView.js?v=2.7.0';
+import { renderTablesFloorGrid } from './js/views/tablesView.js?v=2.7.0';
+import { renderProductsGrid } from './js/views/productsView.js?v=2.7.0';
+import { renderUsersGrid } from './js/views/usersView.js?v=2.7.0';
+import { renderPaymentsGrid, classifyPaymentMethod, extractPayOSCode } from './js/views/paymentsView.js?v=2.7.0';
 
 const asList = value => (Array.isArray(value) ? value : []);
 
@@ -558,6 +558,7 @@ async function loadAllData() {
     payments: api('/api/payments'),
     reviews: api('/api/reviews?page=1&limit=200&includeHidden=true'),
     inventory: api('/api/ops/inventory'),
+    inventoryTransactions: api('/api/ops/inventory/transactions'),
     recipes: api('/api/ops/recipes'),
     vouchers: api('/api/ops/vouchers?includeSecret=true'),
     currentShift: api('/api/ops/shifts/current'),
@@ -574,7 +575,7 @@ async function loadAllData() {
 
   const ARRAY_KEYS = new Set([
     'categories', 'products', 'tables', 'reservations', 'orders',
-    'payments', 'inventory', 'recipes', 'vouchers', 'users', 'contacts'
+    'payments', 'inventory', 'inventoryTransactions', 'recipes', 'vouchers', 'users', 'contacts'
   ]);
   let authError = null;
 
@@ -1021,29 +1022,107 @@ function renderActiveView() {
 
 function renderOverview() {
   const stats = state.data.stats || {};
-  const orders = state.data.orders || [];
-  const tables = state.data.tables || [];
-  const products = state.data.products || [];
-  const payments = state.data.payments || [];
-  const users = state.data.users || [];
+  const orders = asList(state.data.orders);
+  const tables = asList(state.data.tables);
+  const products = asList(state.data.products);
+  const payments = asList(state.data.payments);
+  const users = asList(state.data.users);
 
   const recentOrders = orders.slice(0, 5);
-  const totalOrdersCount = orders.filter(o => String(o.status).toUpperCase() !== 'CANCELLED').length;
+
+  // L05: Tính toàn bộ KPI từ dữ liệu THẬT (không dùng số cố định +15.4%, +8.2%, +12%, 68%)
+  const completedOrders = orders.filter(o => String(o.status).toUpperCase() === 'COMPLETED');
+  const completedOrdersCount = completedOrders.length;
+  const paidCompletedOrders = completedOrders.filter(o => String(o.paymentStatus).toUpperCase() === 'PAID');
   const cancelledOrdersCount = orders.filter(o => String(o.status).toUpperCase() === 'CANCELLED').length;
-  const cancellationRate = totalOrdersCount > 0 ? ((cancelledOrdersCount / totalOrdersCount) * 100).toFixed(1) : '0.0';
+  const cancellationRate = orders.length > 0 ? ((cancelledOrdersCount / orders.length) * 100).toFixed(1) : '0.0';
+
+  const totalRevenueAll = paidCompletedOrders.reduce((s, o) => s + Number(o.finalPrice ?? o.totalPrice ?? 0), 0);
+  const displayRevenue = Number(stats?.totalRevenue || 0) > 0 ? Number(stats.totalRevenue) : totalRevenueAll;
+
+  // So sánh 7 ngày gần nhất vs 7 ngày trước đó để tính % tăng trưởng thật
+  const nowMs = Date.now();
+  const DAY_MS = 86400000;
+  const curStart = nowMs - 7 * DAY_MS;
+  const prevStart = nowMs - 14 * DAY_MS;
+  const getOrderTs = o => new Date(o.createdAt || o.created_at || 0).getTime();
+
+  const cur7dCompleted = paidCompletedOrders.filter(o => getOrderTs(o) >= curStart);
+  const prev7dCompleted = paidCompletedOrders.filter(o => {
+    const ts = getOrderTs(o);
+    return ts >= prevStart && ts < curStart;
+  });
+  const cur7dRev = cur7dCompleted.reduce((s, o) => s + Number(o.finalPrice ?? o.totalPrice ?? 0), 0);
+  const prev7dRev = prev7dCompleted.reduce((s, o) => s + Number(o.finalPrice ?? o.totalPrice ?? 0), 0);
+
+  const calcGrowthBadge = (curVal, prevVal, unitLabel) => {
+    if (prevVal > 0) {
+      const pct = ((curVal - prevVal) / prevVal) * 100;
+      const sign = pct >= 0 ? '+' : '';
+      return {
+        cls: pct >= 0 ? 'up' : 'down',
+        text: `${sign}${pct.toFixed(1)}% (7n)`,
+        title: `So sánh 7 ngày gần nhất vs 7 ngày trước đó`
+      };
+    }
+    return {
+      cls: 'neutral',
+      text: curVal > 0 ? `7n: ${unitLabel}` : 'Chưa có kỳ trước',
+      title: 'Dữ liệu thực tế 7 ngày gần nhất'
+    };
+  };
+
+  const revGrowth = calcGrowthBadge(cur7dRev, prev7dRev, formatCurrency(cur7dRev));
+  const ordGrowth = calcGrowthBadge(cur7dCompleted.length, prev7dCompleted.length, `${cur7dCompleted.length} đơn`);
+
+  // Khách hàng thật (chỉ đếm vai trò CUSTOMER) & Tỷ lệ khách quay lại thật (>= 2 đơn không hủy)
+  const customerUsers = users.filter(u => String(u.role || 'CUSTOMER').toUpperCase() === 'CUSTOMER');
+  const orderCountByUser = new Map();
+  for (const o of orders) {
+    if (String(o.status).toUpperCase() === 'CANCELLED') continue;
+    if (o.user_id) {
+      const uid = String(o.user_id);
+      orderCountByUser.set(uid, (orderCountByUser.get(uid) || 0) + 1);
+    }
+  }
+  const uniqueOrderingCustomers = orderCountByUser.size;
+  const returningCustomers = [...orderCountByUser.values()].filter(cnt => cnt >= 2).length;
+  const returningRate = uniqueOrderingCustomers > 0
+    ? ((returningCustomers / uniqueOrderingCustomers) * 100).toFixed(1)
+    : '0.0';
+  const cur7dNewCustomers = customerUsers.filter(u => new Date(u.createdAt || u.created_at || 0).getTime() >= curStart).length;
+  const prev7dNewCustomers = customerUsers.filter(u => {
+    const ts = new Date(u.createdAt || u.created_at || 0).getTime();
+    return ts >= prevStart && ts < curStart;
+  }).length;
+  const custGrowth = calcGrowthBadge(cur7dNewCustomers, prev7dNewCustomers, `+${cur7dNewCustomers} mới`);
+
+  // Biểu đồ doanh thu 7 ngày thực tế
+  const dailyBuckets = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(nowMs - i * DAY_MS);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const label = `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+    dailyBuckets.push({ key, label, rev: 0, count: 0 });
+  }
+  for (const o of paidCompletedOrders) {
+    const d = new Date(o.createdAt || o.created_at || 0);
+    if (isNaN(d)) continue;
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const bucket = dailyBuckets.find(b => b.key === key);
+    if (bucket) {
+      bucket.rev += Number(o.finalPrice ?? o.totalPrice ?? 0);
+      bucket.count += 1;
+    }
+  }
+  const maxDailyRev = Math.max(1, ...dailyBuckets.map(b => b.rev));
 
   // --- Dynamic Alerts Calculation ---
-  // 1. Stock / Product Alerts: products with low stock (<= 5) or disabled (!isAvailable)
   const lowStockProducts = products.filter(p => (p.stock !== undefined && p.stock !== null && p.stock <= 5) || p.isAvailable === false || String(p.status).toUpperCase() === 'OUT_OF_STOCK');
-  
-  // 2. Table Alerts: tables in CLEANING state or OCCUPIED
   const cleaningTables = tables.filter(t => (t.calculatedStatus || t.status) === 'CLEANING');
   const occupiedTables = tables.filter(t => (t.calculatedStatus || t.status) === 'OCCUPIED');
-
-  // 3. Unpaid / Ready Orders Alerts: READY orders that are not PAID
   const readyUnpaidOrders = orders.filter(o => String(o.status).toUpperCase() === 'READY' && String(o.paymentStatus).toUpperCase() !== 'PAID');
 
-  // Calculate PayOS / QR Online Total Revenue
   const payosTotalAmount = payments
     .filter(p => String(p.status).toUpperCase() === 'SUCCESS' && classifyPaymentMethod(p) !== 'CASH')
     .reduce((sum, p) => sum + Number(p.amount || 0), 0);
@@ -1133,26 +1212,26 @@ function renderOverview() {
 
     </section>
 
-    <!-- KPI Summary Cards -->
+    <!-- KPI Summary Cards (100% tính từ dữ liệu thật) -->
     <section class="dashboard-kpis">
       <article class="dashboard-kpi-card">
         <div class="dashboard-kpi-header">
           <span class="dashboard-kpi-icon"><i class="fa-solid fa-money-bill-wave"></i></span>
-          <span class="dashboard-kpi-trend up" title="Tốc độ tăng trưởng">+15.4%</span>
+          <span class="dashboard-kpi-trend ${revGrowth.cls}" title="${escapeHtml(revGrowth.title)}">${escapeHtml(revGrowth.text)}</span>
         </div>
-        <div class="dashboard-kpi-label">Doanh thu tổng hệ thống</div>
-        <div class="dashboard-kpi-value">${formatCurrency(stats?.totalRevenue || 0)}</div>
-        <div style="font-size:0.75rem; color:#5f748d; margin-top:0.4rem">PayOS VietQR: <strong style="color:#0284c7">${formatCurrency(payosTotalAmount)}</strong></div>
+        <div class="dashboard-kpi-label">Doanh thu đã thanh toán</div>
+        <div class="dashboard-kpi-value">${formatCurrency(displayRevenue)}</div>
+        <div style="font-size:0.75rem; color:#5f748d; margin-top:0.4rem">PayOS / VietQR: <strong style="color:#0284c7">${formatCurrency(payosTotalAmount)}</strong></div>
       </article>
 
       <article class="dashboard-kpi-card">
         <div class="dashboard-kpi-header">
           <span class="dashboard-kpi-icon"><i class="fa-solid fa-cart-shopping"></i></span>
-          <span class="dashboard-kpi-trend up">+8.2%</span>
+          <span class="dashboard-kpi-trend ${ordGrowth.cls}" title="${escapeHtml(ordGrowth.title)}">${escapeHtml(ordGrowth.text)}</span>
         </div>
         <div class="dashboard-kpi-label">Đơn hàng hoàn thành</div>
-        <div class="dashboard-kpi-value">${formatNumber(totalOrdersCount)} đơn</div>
-        <div style="font-size:0.75rem; color:#5f748d; margin-top:0.4rem">Tỷ lệ hủy đơn: <strong style="color:#b91c1c">${cancellationRate}%</strong></div>
+        <div class="dashboard-kpi-value">${formatNumber(completedOrdersCount)} đơn</div>
+        <div style="font-size:0.75rem; color:#5f748d; margin-top:0.4rem">Tổng ${formatNumber(orders.length)} đơn • Tỷ lệ hủy: <strong style="color:#b91c1c">${cancellationRate}%</strong></div>
       </article>
 
       <article class="dashboard-kpi-card">
@@ -1170,11 +1249,11 @@ function renderOverview() {
       <article class="dashboard-kpi-card">
         <div class="dashboard-kpi-header">
           <span class="dashboard-kpi-icon"><i class="fa-solid fa-people-group"></i></span>
-          <span class="dashboard-kpi-trend up">+12%</span>
+          <span class="dashboard-kpi-trend ${custGrowth.cls}" title="${escapeHtml(custGrowth.title)}">${escapeHtml(custGrowth.text)}</span>
         </div>
-        <div class="dashboard-kpi-label">Khách hàng nhà hàng</div>
-        <div class="dashboard-kpi-value">${formatNumber(users.length)} khách</div>
-        <div style="font-size:0.75rem; color:#5f748d; margin-top:0.4rem">Tỷ lệ khách quay lại: <strong>68%</strong></div>
+        <div class="dashboard-kpi-label">Khách hàng thành viên</div>
+        <div class="dashboard-kpi-value">${formatNumber(customerUsers.length)} khách</div>
+        <div style="font-size:0.75rem; color:#5f748d; margin-top:0.4rem">Tỷ lệ khách quay lại: <strong>${returningRate}%</strong> (${returningCustomers}/${uniqueOrderingCustomers})</div>
       </article>
     </section>
 
@@ -1183,22 +1262,23 @@ function renderOverview() {
       <article class="dashboard-panel chart-panel">
         <div class="dashboard-panel-header">
           <div>
-            <h3 class="dashboard-panel-title">Phân tích doanh thu & Khung giờ cao điểm</h3>
-            <p class="dashboard-panel-copy">Biểu đồ giờ cao điểm (Peak Hours 11h-13h & 18h-21h)</p>
+            <h3 class="dashboard-panel-title">Doanh thu thực tế 7 ngày gần nhất</h3>
+            <p class="dashboard-panel-copy">Tổng hợp trực tiếp từ đơn hàng COMPLETED đã thanh toán (${cur7dCompleted.length} đơn • ${formatCurrency(cur7dRev)})</p>
           </div>
-          <select class="dashboard-filter-select">
-            <option>7 ngày qua</option>
-            <option>30 ngày qua</option>
-            <option>Năm nay</option>
-          </select>
         </div>
-        <div class="dashboard-chart-wrap">
-          <div class="dashboard-chart-grid"></div>
-          <div class="dashboard-chart-line"></div>
-          <div class="dashboard-chart-dot"></div>
+        <div style="display:grid; grid-template-columns:repeat(7, minmax(0, 1fr)); gap:0.55rem; align-items:end; height:190px; padding:1rem 0.5rem 0.25rem; border-bottom:1px solid #e2e8f0">
+          ${dailyBuckets.map(b => {
+            const pct = b.rev > 0 ? Math.max(8, Math.round((b.rev / maxDailyRev) * 100)) : 3;
+            return `
+              <div style="display:flex; flex-direction:column; align-items:center; justify-content:flex-end; height:100%; gap:0.3rem" title="${b.label}: ${formatCurrency(b.rev)} (${b.count} đơn)">
+                <div style="font-size:0.68rem; color:#475569; font-weight:700; white-space:nowrap">${b.rev > 0 ? `${Math.round(b.rev / 1000)}k` : '0'}</div>
+                <div style="width:100%; max-width:38px; height:${pct}%; border-radius:8px 8px 3px 3px; background:${b.rev > 0 ? 'linear-gradient(180deg,#2563eb,#38bdf8)' : '#e2e8f0'}; transition:height .3s ease"></div>
+              </div>
+            `;
+          }).join('')}
         </div>
-        <div class="dashboard-chart-days">
-          <span>T2</span><span>T3</span><span>T4</span><span>T5</span><span>T6</span><span>T7</span><span>CN</span>
+        <div class="dashboard-chart-days" style="grid-template-columns:repeat(7, 1fr); display:grid; text-align:center; margin-top:0.45rem">
+          ${dailyBuckets.map(b => `<span>${b.label}</span>`).join('')}
         </div>
       </article>
 
@@ -1888,6 +1968,47 @@ function renderInventoryView() {
         </div>
       </article>
     </div>
+
+    <!-- L07: Lịch sử Giao dịch Nhập / Xuất Kho FEFO (inventory_transactions) -->
+    <article class="dashboard-panel" style="margin-top:1.25rem">
+      <div class="dashboard-panel-header">
+        <div>
+          <h3 class="dashboard-panel-title"><i class="fa-solid fa-clock-rotate-left" style="color:#0284c7; margin-right:0.4rem"></i>Lịch sử Giao dịch Nhập / Xuất Kho FEFO (${asList(state.data.inventoryTransactions).length} bản ghi gần nhất)</h3>
+          <p class="dashboard-panel-copy">Ghi nhận tự động mọi lượt nhập lô Barcode, xuất kho FEFO theo đơn hàng và điều chỉnh kiểm kho vào CSDL.</p>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Loại</th>
+              <th>Nguyên liệu</th>
+              <th>Lô FEFO</th>
+              <th>Số lượng</th>
+              <th>Ghi chú</th>
+              <th>Thời gian</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${asList(state.data.inventoryTransactions).length ? asList(state.data.inventoryTransactions).slice(0, 30).map(tx => {
+              const isIn = String(tx.type).toUpperCase() === 'IN';
+              return `
+                <tr>
+                  <td><strong>#${tx.id}</strong></td>
+                  <td><span class="badge-inline" style="background:${isIn ? '#dcfce7' : '#fee2e2'}; color:${isIn ? '#15803d' : '#b91c1c'}; font-weight:800">${isIn ? '⬇ NHẬP KHO' : '⬆ XUẤT KHO'}</span></td>
+                  <td><strong>${escapeHtml(tx.ingredient?.name || `NL #${tx.ingredient_id}`)}</strong></td>
+                  <td><code>${escapeHtml(tx.batch?.batchCode || (tx.batch_id ? `#${tx.batch_id}` : '-'))}</code></td>
+                  <td><strong style="color:${isIn ? '#15803d' : '#b91c1c'}">${isIn ? '+' : '-'}${formatNumber(tx.quantity)} ${escapeHtml(tx.unit || tx.ingredient?.unit || '')}</strong></td>
+                  <td style="font-size:0.82rem; color:#475569">${escapeHtml(tx.note || '')}</td>
+                  <td style="font-size:0.8rem; color:#64748b">${formatDateTime(tx.created_at || tx.createdAt || tx.transactionDate)}</td>
+                </tr>
+              `;
+            }).join('') : `<tr><td colspan="7" style="text-align:center; padding:1.1rem; color:#64748b">Chưa có giao dịch nhập/xuất kho nào được ghi nhận.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    </article>
   `;
 }
 
@@ -1992,6 +2113,47 @@ function renderVouchersView() {
         </div>
       </article>
     </div>
+
+    <!-- L07: Lịch sử Giao dịch Nhập / Xuất Kho FEFO (inventory_transactions) -->
+    <article class="dashboard-panel" style="margin-top:1.25rem">
+      <div class="dashboard-panel-header">
+        <div>
+          <h3 class="dashboard-panel-title"><i class="fa-solid fa-clock-rotate-left" style="color:#0284c7; margin-right:0.4rem"></i>Lịch sử Giao dịch Nhập / Xuất Kho FEFO (${asList(state.data.inventoryTransactions).length} bản ghi gần nhất)</h3>
+          <p class="dashboard-panel-copy">Ghi nhận tự động mọi lượt nhập lô Barcode, xuất kho FEFO theo đơn hàng và điều chỉnh kiểm kho vào CSDL.</p>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Loại</th>
+              <th>Nguyên liệu</th>
+              <th>Lô FEFO</th>
+              <th>Số lượng</th>
+              <th>Ghi chú</th>
+              <th>Thời gian</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${asList(state.data.inventoryTransactions).length ? asList(state.data.inventoryTransactions).slice(0, 30).map(tx => {
+              const isIn = String(tx.type).toUpperCase() === 'IN';
+              return `
+                <tr>
+                  <td><strong>#${tx.id}</strong></td>
+                  <td><span class="badge-inline" style="background:${isIn ? '#dcfce7' : '#fee2e2'}; color:${isIn ? '#15803d' : '#b91c1c'}; font-weight:800">${isIn ? '⬇ NHẬP KHO' : '⬆ XUẤT KHO'}</span></td>
+                  <td><strong>${escapeHtml(tx.ingredient?.name || `NL #${tx.ingredient_id}`)}</strong></td>
+                  <td><code>${escapeHtml(tx.batch?.batchCode || (tx.batch_id ? `#${tx.batch_id}` : '-'))}</code></td>
+                  <td><strong style="color:${isIn ? '#15803d' : '#b91c1c'}">${isIn ? '+' : '-'}${formatNumber(tx.quantity)} ${escapeHtml(tx.unit || tx.ingredient?.unit || '')}</strong></td>
+                  <td style="font-size:0.82rem; color:#475569">${escapeHtml(tx.note || '')}</td>
+                  <td style="font-size:0.8rem; color:#64748b">${formatDateTime(tx.created_at || tx.createdAt || tx.transactionDate)}</td>
+                </tr>
+              `;
+            }).join('') : `<tr><td colspan="7" style="text-align:center; padding:1.1rem; color:#64748b">Chưa có giao dịch nhập/xuất kho nào được ghi nhận.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    </article>
   `;
 }
 
@@ -2803,7 +2965,7 @@ function renderViewContent(view, records, mode) {
   if (view === 'categories') return renderCategoriesGrid(records);
   const isAdminReadOnly = String(state.user?.role || '').toUpperCase() === 'ADMIN';
   if (view === 'tables') return renderTablesFloorGrid(records, state.activeTabs.tables || 'ALL', state.data.orders, state.data.reservations, { readOnly: isAdminReadOnly });
-  if (view === 'reservations') return renderReservationsGrid(records);
+  if (view === 'reservations') return renderReservationsGrid(records, state.activeTabs.reservations || 'ALL');
   if (view === 'orders') return renderOrdersGrid(records, state.activeTabs.orders || 'ALL', state.data.tables, { readOnly: isAdminReadOnly });
   if (view === 'payments') return renderPaymentsGrid(records, state.activeTabs.payments || 'ALL', state.data.tables);
   if (view === 'users') return renderUsersGrid(records, state.activeTabs.users || 'ALL');
@@ -4187,6 +4349,10 @@ function bindGlobalEvents() {
         }
         case 'reservation-cancel':
           await simpleAction(`/api/reservations/${id}/cancel`, { method: 'PUT' }, 'Đã hủy đặt bàn');
+          break;
+        case 'filter-reservation':
+          state.activeTabs.reservations = target.dataset.status || 'ALL';
+          render();
           break;
         case 'close-toast':
           state.toast = state.toast.filter(t => String(t.id) !== String(id));

@@ -81,6 +81,7 @@ exports.createOrder = async (req, res, next) => {
         console.log(">>> Create Order Request:", { table_id, user_id, used_points, voucherCode });
 
         if (!items || !items.length) {
+            await t.rollback();
             return res.status(400).json({ message: "Đơn hàng phải có ít nhất một món ăn" });
         }
 
@@ -595,12 +596,14 @@ exports.cancelOrderItemFromKitchen = async (req, res, next) => {
         const cancelLogNote = `[Bếp hủy món: ${productName} x${canceledQty} - ${cleanReason}]`;
         const nextOrderNote = order.note ? `${order.note} | ${cancelLogNote}` : cancelLogNote;
 
-        // Nếu đơn không còn món nào hoạt động -> Hủy luôn cả đơn hàng
+        // Nếu đơn không còn món nào hoạt động -> Hủy luôn cả đơn hàng (reset cả vatAmount = 0)
         if (remainingItems.length === 0) {
             await order.update({
                 status: 'CANCELLED',
                 totalPrice: 0,
                 discountAmount: 0,
+                vatRate: 8,
+                vatAmount: 0,
                 finalPrice: 0,
                 note: nextOrderNote
             }, { transaction: t });
@@ -616,10 +619,12 @@ exports.cancelOrderItemFromKitchen = async (req, res, next) => {
             });
         }
 
-        // Nếu đơn vẫn còn các món khác -> Tính lại tổng tiền đơn & đồng bộ lại trạng thái đơn tổng thể
+        // L01: Tính lại tổng tiền + chiết khấu + thuế GTGT (VAT 8%) chính xác sau khi hủy 1 món
         const nextTotalPrice = remainingItems.reduce((sum, oi) => sum + Number(oi.totalPrice || (Number(oi.unitPrice || 0) * Number(oi.quantity || 1))), 0);
         const nextDiscount = Math.min(Number(order.discountAmount || 0), nextTotalPrice);
-        const nextFinalPrice = Math.max(0, nextTotalPrice - nextDiscount);
+        const nextTaxable = Math.max(0, nextTotalPrice - nextDiscount);
+        const nextVatAmount = Math.round(nextTaxable * 0.08);
+        const nextFinalPrice = nextTaxable + nextVatAmount;
 
         const remainingStatuses = remainingItems.map(oi => String(oi.status || 'WAITING').toUpperCase());
         let nextOrderStatus = order.status;
@@ -635,14 +640,23 @@ exports.cancelOrderItemFromKitchen = async (req, res, next) => {
             status: nextOrderStatus,
             totalPrice: nextTotalPrice,
             discountAmount: nextDiscount,
+            vatRate: 8,
+            vatAmount: nextVatAmount,
             finalPrice: nextFinalPrice,
             note: nextOrderNote
         }, { transaction: t });
 
         await t.commit();
         res.json({
-            message: `Đã báo hủy món "${productName} (x${canceledQty})" khỏi Đơn #${order.id} và cập nhật lại tổng tiền còn ${nextFinalPrice.toLocaleString('vi-VN')}đ!`,
-            orderCancelled: false
+            message: `Đã báo hủy món "${productName} (x${canceledQty})" khỏi Đơn #${order.id} và tính lại tổng (gồm VAT 8%): ${nextFinalPrice.toLocaleString('vi-VN')}đ!`,
+            orderCancelled: false,
+            data: {
+                orderId: order.id,
+                totalPrice: nextTotalPrice,
+                discountAmount: nextDiscount,
+                vatAmount: nextVatAmount,
+                finalPrice: nextFinalPrice
+            }
         });
     } catch (error) {
         if (t) await t.rollback();
@@ -755,33 +769,49 @@ exports.payAllOrdersByTable = async (req, res, next) => {
         });
 
         if (orders.length === 0) {
+            await t.rollback();
             return res.status(404).json({ message: "Không tìm thấy đơn hàng cần thanh toán" });
         }
 
         // Kiểm tra trạng thái đơn hàng: Chỉ cho phép thanh toán nếu đơn hàng đã READY hoặc các trạng thái hợp lệ
         const invalidOrders = orders.filter(o => !['READY', 'COMPLETED'].includes(o.status));
         if (invalidOrders.length > 0) {
+            await t.rollback();
             return res.status(400).json({
                 message: "Không thể thanh toán. Có đơn hàng chưa hoàn thành chế biến.",
                 invalidOrderIds: invalidOrders.map(o => o.id)
             });
         }
 
-        // Cập nhật từng đơn và lưu vào bảng payments (phân loại đúng CASH / PAYOS / QR_TRANSFER)
+        // Cập nhật từng đơn và lưu vào bảng payments (đảm bảo tính lại VAT 8% & đánh dấu OrderItem -> SERVED)
         for (const o of orders) {
             const { method: resolvedMethod, payosCode } = resolvePaymentMethodAndCode(paymentMethod, o.note);
+            const sub = Number(o.totalPrice ?? o.finalPrice ?? 0);
+            const disc = Math.min(Number(o.discountAmount || 0), sub);
+            const taxable = Math.max(0, sub - disc);
+            const vatAmt = Math.round(taxable * 0.08);
+            const finalAmt = taxable + vatAmt;
+
             await o.update({
                 paymentStatus: 'PAID',
                 status: 'COMPLETED',
-                paymentMethod: resolvedMethod
+                paymentMethod: resolvedMethod,
+                vatRate: 8,
+                vatAmount: vatAmt,
+                finalPrice: finalAmt
             }, { transaction: t });
+
+            await OrderItem.update(
+                { status: 'SERVED' },
+                { where: { order_id: o.id, status: ['WAITING', 'COOKING', 'DONE', 'PENDING_APPROVAL'] }, transaction: t }
+            );
 
             const txnCode = payosCode ? `PAYOS-${payosCode}` : `PAY-TBL${tableId}-${o.id}-${Date.now()}`;
             const [pRecord, created] = await Payment.findOrCreate({
                 where: { order_id: o.id },
                 defaults: {
                     order_id: o.id,
-                    amount: o.finalPrice,
+                    amount: finalAmt,
                     paymentMethod: resolvedMethod,
                     transactionCode: txnCode,
                     status: 'SUCCESS',
@@ -791,7 +821,7 @@ exports.payAllOrdersByTable = async (req, res, next) => {
             });
             if (!created) {
                 await pRecord.update({
-                    amount: o.finalPrice,
+                    amount: finalAmt,
                     paymentMethod: resolvedMethod,
                     transactionCode: txnCode,
                     status: 'SUCCESS',
@@ -868,13 +898,13 @@ exports.payOrder = async (req, res, next) => {
             return res.status(400).json({ message: "Đơn hàng còn món chưa hoàn thành chế biến, chưa thể thanh toán!" });
         }
 
-        // Nếu Thu ngân áp thêm / đổi Mã Voucher ngay trong Modal Thanh toán -> xác thực & tính lại tổng tiền (bao gồm VAT 8%)
-        let finalTotalPrice = Number(order.totalPrice || 0);
-        let finalDiscountAmount = Number(order.discountAmount || 0);
+        // L01: Luôn tính lại VAT 8% từ (Tạm tính - Giảm giá) hiện hành để tránh dùng thuế cũ sau khi Bếp hủy món
+        let finalTotalPrice = Number(order.totalPrice ?? order.finalPrice ?? 0);
+        let finalDiscountAmount = Math.min(Number(order.discountAmount || 0), finalTotalPrice);
         let finalVoucherId = order.voucher_id;
         let finalVoucherCode = order.voucherCode;
         const baseTaxable = Math.max(0, finalTotalPrice - finalDiscountAmount);
-        let finalVatAmount = Number(order.vatAmount || 0) > 0 ? Number(order.vatAmount) : Math.round(baseTaxable * 0.08);
+        let finalVatAmount = Math.round(baseTaxable * 0.08);
         let requiredAmount = baseTaxable + finalVatAmount;
 
         if (voucherCode !== undefined && String(voucherCode || '').trim() !== '') {
@@ -979,7 +1009,7 @@ exports.payOrder = async (req, res, next) => {
             where: { order_id: order.id },
             defaults: {
                 order_id: order.id,
-                amount: order.finalPrice,
+                amount: requiredAmount,
                 paymentMethod: method,
                 transactionCode: txnCode,
                 status: 'SUCCESS',
@@ -989,7 +1019,7 @@ exports.payOrder = async (req, res, next) => {
         });
         if (!created) {
             await pRecord.update({
-                amount: order.finalPrice,
+                amount: requiredAmount,
                 paymentMethod: method,
                 transactionCode: txnCode,
                 status: 'SUCCESS',

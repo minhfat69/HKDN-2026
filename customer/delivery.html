@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="vi">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FutureSuShi | Đặt Giao Hàng Tận Nơi</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css">
+    <link rel="stylesheet" href="./css/styles.css">
+    <link rel="stylesheet" href="./css/layout.css">
+    <link rel="stylesheet" href="./css/menu.css">
+    <link rel="stylesheet" href="./css/responsive.css?v=2.7.0">
+    <style>
+        .delivery-hero-banner {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 14px;
+            padding: 18px 22px;
+            border-radius: 16px;
+            background: linear-gradient(135deg, rgba(230, 57, 70, 0.14), rgba(15, 23, 42, 0.85));
+            border: 1px solid rgba(230, 57, 70, 0.3);
+            margin-bottom: 24px;
+        }
+        .delivery-login-gate {
+            max-width: 560px;
+            margin: 12px auto 32px;
+            padding: 32px 24px;
+            border-radius: 18px;
+            background: rgba(24, 24, 28, 0.94);
+            border: 1px solid rgba(250, 204, 21, 0.35);
+            text-align: center;
+        }
+        .delivery-form-group {
+            margin-top: 12px;
+        }
+        .delivery-form-group label {
+            display: block;
+            font-size: 12.5px;
+            font-weight: 600;
+            color: #cbd5e1;
+            margin-bottom: 6px;
+        }
+        .delivery-form-group input,
+        .delivery-form-group textarea,
+        .delivery-form-group select {
+            width: 100%;
+            box-sizing: border-box;
+            padding: 10px 12px;
+            border-radius: 10px;
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            background: #141417;
+            color: #fff;
+            font-family: inherit;
+            font-size: 14px;
+        }
+        .delivery-form-group input:focus,
+        .delivery-form-group textarea:focus,
+        .delivery-form-group select:focus {
+            outline: none;
+            border-color: #e63946;
+        }
+        .delivery-breakdown {
+            margin-top: 14px;
+            padding: 12px;
+            border-radius: 12px;
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            font-size: 13px;
+            color: #cbd5e1;
+        }
+        .delivery-breakdown-row {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 6px;
+            gap: 8px;
+        }
+        .delivery-breakdown-row:last-child {
+            margin-bottom: 0;
+        }
+        .delivery-qr-modal {
+            position: fixed;
+            inset: 0;
+            z-index: 9999;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 16px;
+            background: rgba(0, 0, 0, 0.78);
+            backdrop-filter: blur(6px);
+        }
+        .delivery-qr-modal.hidden {
+            display: none;
+        }
+        .delivery-qr-card {
+            width: 100%;
+            max-width: 440px;
+            max-height: calc(100dvh - 32px);
+            overflow-y: auto;
+            padding: 24px;
+            border-radius: 20px;
+            background: #18181c;
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            color: #f8fafc;
+            text-align: center;
+            position: relative;
+        }
+        .delivery-qr-card img {
+            width: 100%;
+            max-width: 260px;
+            border-radius: 14px;
+            background: #fff;
+            padding: 8px;
+            margin: 12px auto;
+            display: block;
+        }
+        .delivery-orders-section {
+            margin-top: 40px;
+            padding-top: 24px;
+            border-top: 1px solid rgba(255, 255, 255, 0.08);
+        }
+        .delivery-order-card {
+            padding: 16px;
+            border-radius: 14px;
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            margin-bottom: 12px;
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            gap: 12px;
+            align-items: center;
+        }
+        .status-pill {
+            display: inline-block;
+            padding: 4px 10px;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 700;
+        }
+        .status-unpaid { background: rgba(250, 204, 21, 0.18); color: #facc15; }
+        .status-paid { background: rgba(34, 197, 94, 0.18); color: #4ade80; }
+        .status-cancelled { background: rgba(239, 68, 68, 0.18); color: #f87171; }
+    </style>
+</head>
+
+<body>
+
+<div class="ambient ambient-left"></div>
+<div class="ambient ambient-right"></div>
+
+<div id="header-container"></div>
+
+<main class="section">
+    <div class="section-title">
+        <span>ONLINE DELIVERY</span>
+        <h2>🛵 Đặt Giao Hàng Tận Nơi</h2>
+        <p>Thưởng thức sushi & sashimi chuẩn Nhật ngay tại nhà. Đơn hàng chỉ được xác nhận thanh toán sau khi PayOS hoặc Thu ngân đối soát thành công.</p>
+    </div>
+
+    <div class="delivery-hero-banner">
+        <div style="font-size:14px; color:#e2e8f0; line-height:1.55;">
+            <strong style="color:#fff;">✨ Quy trình Giao Hàng Minh Bạch:</strong><br>
+            1. Đăng nhập & chọn món (giỏ hàng tự động đồng bộ CSDL) → 2. Nhập địa chỉ & mã giảm giá → 3. Thanh toán QR an toàn (đã bao gồm VAT 8%) → 4. Bếp chế biến & giao nóng đến tận cửa.
+        </div>
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            <a href="menu.html" class="btn btn-secondary" style="text-decoration:none;">
+                <i class="fa-solid fa-book-open"></i> Xem Thực đơn
+            </a>
+            <a href="booking.html" class="btn btn-secondary" style="text-decoration:none;">
+                <i class="fa-solid fa-calendar-check"></i> Đặt bàn tại quán
+            </a>
+        </div>
+    </div>
+
+    <!-- Cổng yêu cầu đăng nhập (L02) -->
+    <div id="deliveryLoginGate" class="delivery-login-gate" style="display:none;">
+        <div style="font-size:44px; margin-bottom:10px;">🔐</div>
+        <h3 style="margin:0 0 8px; color:#fff;">Vui lòng đăng nhập để đặt giao hàng</h3>
+        <p style="color:#a1a1aa; font-size:14px; line-height:1.6; margin-bottom:20px;">
+            Để đảm bảo an toàn đơn hàng, tự động áp dụng ưu đãi hạng thẻ & tích điểm <strong>+1%</strong>, hệ thống yêu cầu tài khoản thành viên khi đặt giao hàng trực tuyến.
+        </p>
+        <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+            <a href="login.html" class="btn btn-primary" style="text-decoration:none;">
+                <i class="fa-solid fa-right-to-bracket"></i> Đăng nhập / Đăng ký ngay
+            </a>
+            <a href="menu.html" class="btn btn-secondary" style="text-decoration:none;">
+                <i class="fa-solid fa-utensils"></i> Xem thực đơn trước
+            </a>
+        </div>
+    </div>
+
+    <!-- Khu vực đặt giao hàng (chỉ hiện sau khi đăng nhập) -->
+    <div id="deliveryWorkspace" style="display:none;">
+        <div class="menu-toolbar">
+            <input id="deliverySearchInput" type="text" placeholder="🔍 Tìm món giao hàng...">
+            <select id="deliveryCategorySelect" aria-label="Lọc danh mục món giao hàng">
+                <option value="">Tất cả danh mục</option>
+            </select>
+        </div>
+
+        <div class="menu-layout">
+            <section id="deliveryProductGrid" class="product-grid"></section>
+
+            <aside class="cart-panel">
+                <h3>🛵 Giỏ Giao Hàng <span id="deliveryCartSyncBadge" style="font-size:11px; color:#4ade80; font-weight:600;"></span></h3>
+                <div id="deliveryCartItems"></div>
+
+                <div class="delivery-form-group">
+                    <label for="deliveryAddressInput">📍 Địa chỉ giao hàng *</label>
+                    <textarea id="deliveryAddressInput" rows="2" placeholder="Số nhà, tên đường, phường/xã, quận/huyện..."></textarea>
+                </div>
+
+                <div class="delivery-form-group">
+                    <label for="deliveryPhoneInput">📞 Số điện thoại người nhận *</label>
+                    <input id="deliveryPhoneInput" type="tel" placeholder="VD: 0912345678">
+                </div>
+
+                <div class="delivery-form-group">
+                    <label for="deliveryNoteInput">📝 Ghi chú giao hàng (không bắt buộc)</label>
+                    <input id="deliveryNoteInput" type="text" placeholder="VD: Gọi trước khi đến, ít cay, thêm đũa...">
+                </div>
+
+                <div class="delivery-form-group">
+                    <label for="deliveryVoucherSelect">🎟️ Mã giảm giá / Voucher</label>
+                    <select id="deliveryVoucherSelect">
+                        <option value="">-- Chọn Voucher khả dụng --</option>
+                    </select>
+                    <div style="display:flex; gap:8px; margin-top:8px;">
+                        <input id="deliveryVoucherInput" type="text" placeholder="Hoặc nhập mã bí mật...">
+                        <button type="button" id="applyDeliveryVoucherBtn" class="btn btn-secondary" style="white-space:nowrap; padding:8px 14px;">Áp dụng</button>
+                    </div>
+                    <div id="deliveryVoucherStatus" style="font-size:12px; margin-top:6px; color:#94a3b8;"></div>
+                </div>
+
+                <div id="deliveryPricingBox" class="delivery-breakdown">
+                    <div class="delivery-breakdown-row"><span>Tạm tính:</span><strong id="dlvSubtotal">0đ</strong></div>
+                    <div class="delivery-breakdown-row" style="color:#4ade80;"><span>Ưu đãi hạng & Voucher:</span><strong id="dlvDiscount">-0đ</strong></div>
+                    <div class="delivery-breakdown-row" style="color:#38bdf8;"><span>Thuế GTGT (VAT 8%):</span><strong id="dlvVat">0đ</strong></div>
+                    <div class="delivery-breakdown-row" style="color:#facc15;"><span>Điểm thưởng dự kiến (+1%):</span><strong id="dlvPoints">+0 điểm</strong></div>
+                </div>
+
+                <div class="cart-total">
+                    Tổng thanh toán:
+                    <span id="deliveryFinalPrice">0đ</span>
+                </div>
+
+                <button type="button" id="submitDeliveryBtn" class="btn btn-primary btn-block">
+                    <i class="fa-solid fa-paper-plane"></i> Tạo đơn & Quét QR Thanh Toán
+                </button>
+            </aside>
+        </div>
+
+        <!-- Lịch sử đơn giao hàng gần đây của khách -->
+        <section class="delivery-orders-section">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:16px;">
+                <h3 style="margin:0; color:#fff;">📦 Đơn Giao Hàng Của Tôi</h3>
+                <button type="button" id="refreshMyDeliveriesBtn" class="btn btn-secondary" style="padding:8px 14px; font-size:13px;">
+                    <i class="fa-solid fa-rotate"></i> Cập nhật trạng thái
+                </button>
+            </div>
+            <div id="myDeliveryOrdersList"></div>
+        </section>
+    </div>
+</main>
+
+<!-- MODAL THANH TOÁN QR ĐƠN GIAO HÀNG -->
+<div id="deliveryQrModal" class="delivery-qr-modal hidden" role="dialog" aria-modal="true" aria-labelledby="deliveryQrTitle">
+    <div class="delivery-qr-card">
+        <button type="button" id="closeDeliveryQrModal" class="qr-close" aria-label="Đóng cửa sổ thanh toán" style="position:absolute; top:12px; right:12px;">
+            <i class="fa-solid fa-xmark"></i>
+        </button>
+        <h3 id="deliveryQrTitle" style="margin:0 0 6px;">💳 Thanh Toán Đơn Giao Hàng</h3>
+        <p id="deliveryQrSubtitle" style="font-size:13px; color:#94a3b8; margin:0 0 10px;"></p>
+        <div id="deliveryQrBody"></div>
+        <div id="deliveryQrPollStatus" style="margin-top:12px; font-size:13px; color:#facc15;">
+            ⏳ Đang chờ xác nhận thanh toán từ hệ thống...
+        </div>
+        <div style="display:flex; gap:10px; justify-content:center; margin-top:16px; flex-wrap:wrap;">
+            <button type="button" id="checkDeliveryPaidNowBtn" class="btn btn-primary" style="padding:10px 16px;">
+                <i class="fa-solid fa-arrows-rotate"></i> Kiểm tra đã thanh toán
+            </button>
+            <button type="button" id="closeDeliveryQrBtn2" class="btn btn-secondary" style="padding:10px 16px;">
+                Đóng
+            </button>
+        </div>
+    </div>
+</div>
+
+<footer class="footer">
+    <div class="footer-bottom">© 2026 FutureSuShi — 128 Lê Lợi, Phường Bến Thành, Quận 1, TP. Hồ Chí Minh</div>
+</footer>
+
+<script src="./js/app.js?v=2.7.0"></script>
+<script src="./js/delivery.js?v=2.7.0"></script>
+
+</body>
+</html>

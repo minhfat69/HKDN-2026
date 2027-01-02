@@ -1,8 +1,23 @@
 const {
-    User, Product, Order, OrderItem, RestaurantTable, Payment,
-    Voucher, Shift, Ingredient, InventoryBatch, Recipe, VoidLog, sequelize
+    User, Product, Order, OrderItem, RestaurantTable, Payment, Cart, CartItem,
+    Voucher, Shift, Ingredient, InventoryBatch, Recipe, InventoryTransaction, VoidLog, sequelize
 } = require('../models');
 const { Op } = require('sequelize');
+
+async function recordInventoryTx({ ingredient_id, batch_id = null, type = 'IN', quantity = 0, unit = 'gram', note = '', transaction }) {
+    if (!InventoryTransaction || typeof InventoryTransaction.create !== 'function') return;
+    const qty = Number(quantity || 0);
+    if (!ingredient_id || !Number.isFinite(qty) || qty <= 0) return;
+    await InventoryTransaction.create({
+        ingredient_id,
+        batch_id,
+        type,
+        quantity: qty,
+        unit: String(unit || 'gram').slice(0, 20),
+        note: String(note || '').slice(0, 255),
+        transactionDate: new Date().toISOString().slice(0, 10)
+    }, { transaction }).catch(() => {});
+}
 
 // Tự động tính lại Giá vốn (COGS) và Số suất tối đa (stock) cho các món dựa trên Công thức Định lượng (Recipe) & Kho nguyên liệu (FEFO)
 async function syncProductMetricsFromRecipes(transaction) {
@@ -89,6 +104,15 @@ async function deductIngredientsByOrder(orderId, transaction) {
                 const avail = Number(b.quantityRemaining);
                 const take = Math.min(avail, needed);
                 await b.update({ quantityRemaining: avail - take }, { transaction });
+                await recordInventoryTx({
+                    ingredient_id: ingredient.id,
+                    batch_id: b.id,
+                    type: 'OUT',
+                    quantity: take,
+                    unit: ingredient.unit,
+                    note: `Xuất kho FEFO cho Đơn #${order.id} (Lô ${b.batchCode})`,
+                    transaction
+                });
                 needed -= take;
             }
 
@@ -129,19 +153,15 @@ exports.searchMembers = async (req, res) => {
 exports.lookupMemberByPhone = async (req, res) => {
     try {
         const phone = String(req.query.phone || '').trim();
-        if (!phone) return res.status(400).json({ message: 'Vui lòng nhập số điện thoại hoặc tên thành viên' });
+        if (!phone) return res.status(400).json({ message: 'Vui lòng nhập số điện thoại thành viên' });
+        if (!/^(?:\+84|0)[0-9]{8,10}$/.test(phone)) {
+            return res.status(400).json({ message: 'Số điện thoại không đúng định dạng (VD: 0912345678)' });
+        }
         const user = await User.findOne({
-            where: {
-                [Op.or]: [
-                    { phone },
-                    { phone: { [Op.like]: `%${phone}%` } },
-                    { fullName: { [Op.like]: `%${phone}%` } },
-                    { username: phone }
-                ]
-            },
-            attributes: ['id', 'fullName', 'phone', 'email', 'username', 'points', 'totalSpent', 'tier', 'membershipTier', 'role']
+            where: { phone },
+            attributes: ['id', 'fullName', 'phone', 'points', 'totalSpent', 'tier', 'membershipTier', 'role']
         });
-        if (!user) return res.status(404).json({ message: 'Không tìm thấy tài khoản thành viên phù hợp' });
+        if (!user) return res.status(404).json({ message: 'Không tìm thấy tài khoản thành viên với số điện thoại này' });
         res.json(user);
     } catch (err) {
         res.status(500).json({ message: err.message });
@@ -355,78 +375,220 @@ exports.createVoucher = async (req, res) => {
     }
 };
 
-// 2. ĐẶT HÀNG WEB DELIVERY (THANH TOÁN TRƯỚC 100% CHỐNG BOM HÀNG)
+// 2. ĐẶT HÀNG WEB DELIVERY (L02: BẮT BUỘC ĐĂNG NHẬP, TẠO ĐƠN UNPAID — CHỈ ĐÁNH DẤU PAID KHI PAYOS / THU NGÂN XÁC NHẬN)
 exports.createDeliveryOrder = async (req, res) => {
     const t = await sequelize.transaction();
     try {
-        const { items, deliveryAddress, recipientPhone, voucherCode, note, paymentMethod = 'PAYOS' } = req.body;
-        const user_id = req.user ? req.user.id : req.body.user_id;
-
-        if (!deliveryAddress || !recipientPhone) {
+        if (!req.user || !req.user.id) {
             await t.rollback();
-            return res.status(400).json({ message: 'Đơn giao hàng bắt buộc phải có địa chỉ và SĐT người nhận' });
+            return res.status(401).json({ message: 'Vui lòng đăng nhập tài khoản để đặt giao hàng!' });
         }
-        if (!items || !items.length) {
+
+        const { items, deliveryAddress, recipientPhone, customerPhone, voucherCode, note, paymentMethod = 'PAYOS' } = req.body || {};
+        const user_id = req.user.id;
+        const cleanAddress = String(deliveryAddress || '').trim();
+        const cleanPhone = String(recipientPhone || customerPhone || '').trim();
+        const cleanNote = String(note || '').trim();
+
+        if (!cleanAddress || cleanAddress.length < 5) {
             await t.rollback();
-            return res.status(400).json({ message: 'Giỏ hàng trống' });
+            return res.status(400).json({ message: 'Vui lòng nhập địa chỉ giao hàng chi tiết (ít nhất 5 ký tự)!' });
+        }
+        if (!cleanPhone || !/^(?:\+84|0)[0-9]{8,10}$/.test(cleanPhone)) {
+            await t.rollback();
+            return res.status(400).json({ message: 'Số điện thoại người nhận không hợp lệ (VD: 0912345678)!' });
+        }
+        if (!Array.isArray(items) || items.length === 0) {
+            await t.rollback();
+            return res.status(400).json({ message: 'Giỏ hàng trống, vui lòng chọn ít nhất 1 món!' });
+        }
+
+        const customer = await User.findByPk(user_id, { transaction: t });
+        if (!customer) {
+            await t.rollback();
+            return res.status(404).json({ message: 'Không tìm thấy tài khoản người đặt!' });
         }
 
         let totalPrice = 0;
         const orderItemsData = [];
         for (const item of items) {
-            const product = await Product.findByPk(item.product_id, { transaction: t });
-            if (!product || !product.isAvailable || product.stock < item.quantity) {
-                throw new Error(`Món ${product ? product.name : item.product_id} không đủ số lượng phục vụ`);
+            const qty = Number(item?.quantity);
+            if (!item?.product_id || !Number.isInteger(qty) || qty < 1 || qty > 99) {
+                throw new Error('Số lượng món đặt phải là số nguyên từ 1 đến 99!');
             }
-            const itemTotal = Number(product.price) * item.quantity;
+            const product = await Product.findByPk(item.product_id, { transaction: t });
+            if (!product || !product.isAvailable || Number(product.stock || 0) < qty) {
+                throw new Error(`Món "${product ? product.name : '#' + item.product_id}" hiện tạm hết hoặc không đủ số lượng phục vụ`);
+            }
+            const itemTotal = Number(product.price) * qty;
             totalPrice += itemTotal;
             orderItemsData.push({
                 product_id: product.id,
-                quantity: item.quantity,
+                quantity: qty,
                 unitPrice: product.price,
                 totalPrice: itemTotal,
-                note: item.note || ''
+                note: String(item.note || '').trim(),
+                roundNumber: 1,
+                status: 'PENDING_APPROVAL'
             });
-            await product.update({ stock: product.stock - item.quantity }, { transaction: t });
+            await product.update({ stock: Number(product.stock) - qty }, { transaction: t });
         }
 
-        const vatAmount = Math.round(totalPrice * 0.08);
-        const finalPrice = totalPrice + vatAmount;
+        // Tính ưu đãi hạng thành viên + Voucher (nếu có)
+        const tierRates = { MEMBER: 0, SILVER: 0.03, GOLD: 0.05, VIP: 0.10 };
+        const userTier = String(customer.tier || 'MEMBER').toUpperCase();
+        const tierDiscount = Math.round(totalPrice * (tierRates[userTier] || 0));
+        let voucherDiscount = 0;
+        let appliedVoucherId = null;
+        let appliedVoucherCode = null;
+
+        if (voucherCode && String(voucherCode).trim() !== '') {
+            const cleanCode = String(voucherCode).trim().toUpperCase();
+            const voucher = await Voucher.findOne({ where: { code: cleanCode, isActive: true }, transaction: t });
+            if (!voucher) throw new Error(`Mã giảm giá "${cleanCode}" không tồn tại hoặc đã ngưng hoạt động!`);
+            if (voucher.expiredAt && new Date(voucher.expiredAt) < new Date()) throw new Error(`Mã giảm giá "${cleanCode}" đã hết hạn!`);
+            if (voucher.usageLimit > 0 && voucher.usedCount >= voucher.usageLimit) throw new Error(`Mã giảm giá "${cleanCode}" đã hết lượt sử dụng!`);
+
+            const tierRule = getVoucherTierRule(voucher);
+            if (!isTierEligibleForVoucher(userTier, tierRule.requiredTier)) {
+                throw new Error(`Mã "${cleanCode}" ${tierRule.tierNote.toLowerCase()}. Hạng của bạn: ${TIER_LABEL[userTier] || userTier}.`);
+            }
+            const alreadyUsed = await hasCustomerUsedVoucher(cleanCode, user_id, customer.phone || cleanPhone, null, t);
+            if (alreadyUsed) {
+                throw new Error(`Tài khoản / SĐT này đã sử dụng mã "${cleanCode}" trước đó!`);
+            }
+            if (totalPrice < Number(voucher.minOrderValue || 0)) {
+                throw new Error(`Đơn tối thiểu ${Number(voucher.minOrderValue).toLocaleString('vi-VN')}đ để dùng mã "${cleanCode}"!`);
+            }
+            if (voucher.discountType === 'PERCENT') {
+                voucherDiscount = Math.round((totalPrice * Number(voucher.discountValue)) / 100);
+                if (voucher.maxDiscount) voucherDiscount = Math.min(voucherDiscount, Number(voucher.maxDiscount));
+            } else {
+                voucherDiscount = Number(voucher.discountValue || 0);
+            }
+            appliedVoucherId = voucher.id;
+            appliedVoucherCode = voucher.code;
+            await voucher.update({ usedCount: Number(voucher.usedCount || 0) + 1 }, { transaction: t });
+        }
+
+        const discountAmount = Math.min(totalPrice, tierDiscount + voucherDiscount);
+        const taxableAmount = Math.max(0, totalPrice - discountAmount);
+        const vatAmount = Math.round(taxableAmount * 0.08);
+        const finalPrice = taxableAmount + vatAmount;
+
+        // L02: Đơn giao hàng tạo ở trạng thái PENDING + UNPAID (chỉ đánh dấu PAID khi PayOS webhook hoặc Thu ngân xác nhận!)
+        const orderCode = Number(String(Math.floor(Date.now() / 1000)).slice(-8));
+        const bankId = String(process.env.VIETQR_BANK_ID || '').trim();
+        const accNo = String(process.env.VIETQR_ACCOUNT_NO || '').trim();
+        const accName = String(process.env.VIETQR_ACCOUNT_NAME || 'FUTURESUSHI').trim();
+        const useDirectVietQr = String(process.env.QR_PAYMENT_PROVIDER || '').trim().toUpperCase() === 'VIETQR' && bankId && accNo;
 
         const order = await Order.create({
             orderType: 'DELIVERY',
-            user_id: user_id || null,
+            user_id,
             table_id: null,
-            deliveryAddress,
-            recipientPhone,
-            voucherCode: voucherCode || null,
+            customerPhone: customer.phone || cleanPhone,
+            deliveryAddress: cleanAddress,
+            recipientPhone: cleanPhone,
+            voucher_id: appliedVoucherId,
+            voucherCode: appliedVoucherCode,
             totalPrice,
-            discountAmount: 0,
+            discountAmount,
+            vatRate: 8,
             vatAmount,
             finalPrice,
-            note: `[WEB-DELIVERY] Đ/c: ${deliveryAddress} - SĐT: ${recipientPhone}. ${note || ''}`,
-            status: 'CONFIRMED',
-            paymentStatus: 'PAID',
-            paymentMethod: paymentMethod
+            note: `[WEB-DELIVERY] Đ/c: ${cleanAddress} - SĐT: ${cleanPhone}.${cleanNote ? ' ' + cleanNote : ''}${useDirectVietQr ? ` [VIETQR:${orderCode}]` : ''}`,
+            status: 'PENDING',
+            paymentStatus: 'UNPAID',
+            paymentMethod: String(paymentMethod || 'PAYOS').toUpperCase()
         }, { transaction: t });
 
         await OrderItem.bulkCreate(orderItemsData.map(i => ({ ...i, order_id: order.id })), { transaction: t });
 
-        await Payment.create({
-            order_id: order.id,
-            amount: finalPrice,
-            paymentMethod: paymentMethod,
-            transactionCode: `DELIVERY-PREPAID-${order.id}-${Date.now()}`,
-            status: 'SUCCESS',
-            paidAt: new Date()
-        }, { transaction: t });
+        // Xóa giỏ hàng lưu trong DB của user sau khi tạo đơn thành công
+        if (Cart && CartItem) {
+            const userCart = await Cart.findOne({ where: { user_id }, transaction: t });
+            if (userCart) {
+                await CartItem.destroy({ where: { cart_id: userCart.id }, transaction: t });
+                await userCart.update({ totalPrice: 0 }, { transaction: t });
+            }
+        }
 
-        await deductIngredientsByOrder(order.id, t);
         await t.commit();
-        res.status(201).json({ message: 'Đặt đơn Giao hàng & Thanh toán trực tuyến 100% thành công!', data: order });
+
+        const transferDesc = `GIAOHANG DH${order.id}`;
+        let paymentQr = null;
+        if (useDirectVietQr) {
+            const safeAmount = Math.max(1000, Math.round(finalPrice));
+            paymentQr = {
+                provider: 'VIETQR_DIRECT',
+                orderCode,
+                amount: safeAmount,
+                qrCode: `https://img.vietqr.io/image/${encodeURIComponent(bankId)}-${encodeURIComponent(accNo)}-compact2.png?amount=${safeAmount}&addInfo=${encodeURIComponent(transferDesc)}&accountName=${encodeURIComponent(accName)}`,
+                bankId,
+                bankName: bankId.toUpperCase() === 'VCB' ? 'Vietcombank' : bankId.toUpperCase(),
+                accountNo: accNo,
+                accountName: accName,
+                description: transferDesc
+            };
+        }
+
+        res.status(201).json({
+            message: 'Đã tạo đơn giao hàng (Chờ thanh toán & xác nhận)! Vui lòng quét mã QR thanh toán để bếp tiến hành chuẩn bị món.',
+            data: order,
+            paymentSummary: {
+                subtotal: totalPrice,
+                tierDiscount,
+                voucherDiscount,
+                discountAmount,
+                vatAmount,
+                finalPrice
+            },
+            paymentQr
+        });
     } catch (err) {
         await t.rollback();
         res.status(400).json({ message: err.message });
+    }
+};
+
+exports.getMyDeliveryPaymentStatus = async (req, res) => {
+    try {
+        const order = await Order.findOne({
+            where: { id: Number(req.params.id), user_id: req.user.id }
+        });
+        if (!order) return res.status(404).json({ message: 'Không tìm thấy đơn hàng của bạn' });
+        res.json({
+            orderId: order.id,
+            status: order.status,
+            paymentStatus: order.paymentStatus,
+            paid: String(order.paymentStatus || '').toUpperCase() === 'PAID',
+            finalPrice: Number(order.finalPrice || 0),
+            paymentMethod: order.paymentMethod || 'PAYOS'
+        });
+    } catch (err) {
+        res.status(500).json({ message: err.message });
+    }
+};
+
+exports.getMyDeliveryPaymentQr = async (req, res) => {
+    try {
+        const order = await Order.findOne({
+            where: { id: Number(req.params.id), user_id: req.user.id }
+        });
+        if (!order) return res.status(404).json({ message: 'Không tìm thấy đơn giao hàng của bạn' });
+        if (String(order.paymentStatus || '').toUpperCase() === 'PAID') {
+            return res.json({ paid: true, message: 'Đơn hàng này đã được thanh toán hoàn tất!' });
+        }
+        if (String(order.status || '').toUpperCase() === 'CANCELLED') {
+            return res.status(400).json({ message: 'Đơn hàng đã bị hủy, không thể thanh toán!' });
+        }
+
+        const payosController = require('./payosController');
+        req.body = { orderId: order.id };
+        return payosController.createPaymentLink(req, res);
+    } catch (err) {
+        res.status(500).json({ message: err.message });
     }
 };
 
@@ -650,6 +812,16 @@ exports.importStockByBarcode = async (req, res) => {
             costPerUnit: Number(unitCost || ingredient.costPerUnit)
         }, { transaction: t });
 
+        await recordInventoryTx({
+            ingredient_id: ingredient.id,
+            batch_id: batch.id,
+            type: 'IN',
+            quantity: Number(quantity),
+            unit: ingredient.unit,
+            note: `Nhập kho Barcode (Lô ${batch.batchCode})`,
+            transaction: t
+        });
+
         await syncProductMetricsFromRecipes(t);
 
         await t.commit();
@@ -763,7 +935,7 @@ exports.updateIngredient = async (req, res) => {
             if (batches.length === 0 && targetQty > 0) {
                 const today = new Date().toISOString().slice(0, 10);
                 const nextWeek = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
-                await InventoryBatch.create({
+                const newAdjBatch = await InventoryBatch.create({
                     ingredient_id: ing.id,
                     batchCode: `ADJ-${nextBarcode}-${Date.now().toString().slice(-4)}`,
                     quantityImported: targetQty,
@@ -772,12 +944,30 @@ exports.updateIngredient = async (req, res) => {
                     mfgDate: today,
                     expDate: nextWeek
                 }, { transaction: t });
+                await recordInventoryTx({
+                    ingredient_id: ing.id,
+                    batch_id: newAdjBatch.id,
+                    type: 'IN',
+                    quantity: targetQty,
+                    unit: nextUnit,
+                    note: `Điều chỉnh tồn kho khởi tạo (${nextName})`,
+                    transaction: t
+                });
             } else if (diff > 0 && batches.length > 0) {
                 const latestBatch = batches[batches.length - 1];
                 await latestBatch.update({
                     quantityRemaining: Number(latestBatch.quantityRemaining || 0) + diff,
                     quantityImported: Math.max(Number(latestBatch.quantityImported || 0), Number(latestBatch.quantityRemaining || 0) + diff)
                 }, { transaction: t });
+                await recordInventoryTx({
+                    ingredient_id: ing.id,
+                    batch_id: latestBatch.id,
+                    type: 'IN',
+                    quantity: diff,
+                    unit: nextUnit,
+                    note: `Điều chỉnh tăng tồn kho (${nextName})`,
+                    transaction: t
+                });
             } else if (diff < 0) {
                 let toReduce = Math.abs(diff);
                 for (const b of batches) {
@@ -785,6 +975,15 @@ exports.updateIngredient = async (req, res) => {
                     const rem = Number(b.quantityRemaining || 0);
                     const take = Math.min(rem, toReduce);
                     await b.update({ quantityRemaining: rem - take }, { transaction: t });
+                    await recordInventoryTx({
+                        ingredient_id: ing.id,
+                        batch_id: b.id,
+                        type: 'OUT',
+                        quantity: take,
+                        unit: nextUnit,
+                        note: `Điều chỉnh giảm tồn kho (${nextName})`,
+                        transaction: t
+                    });
                     toReduce -= take;
                 }
             }
@@ -842,6 +1041,7 @@ exports.updateBatch = async (req, res) => {
             return res.status(400).json({ message: 'Số lượng còn lại và giá vốn lô hàng phải >= 0!' });
         }
 
+        const oldRem = Number(batch.quantityRemaining || 0);
         await batch.update({
             batchCode: batchCode ? String(batchCode).trim() : batch.batchCode,
             quantityRemaining: nextRem,
@@ -856,6 +1056,18 @@ exports.updateBatch = async (req, res) => {
         const parentIng = await Ingredient.findByPk(batch.ingredient_id, { transaction: t });
         if (parentIng) {
             await parentIng.update({ totalQuantity: sumRemaining, costPerUnit: nextCost > 0 ? nextCost : parentIng.costPerUnit }, { transaction: t });
+            const batchDiff = nextRem - oldRem;
+            if (batchDiff !== 0) {
+                await recordInventoryTx({
+                    ingredient_id: parentIng.id,
+                    batch_id: batch.id,
+                    type: batchDiff > 0 ? 'IN' : 'OUT',
+                    quantity: Math.abs(batchDiff),
+                    unit: parentIng.unit,
+                    note: `Cập nhật lô ${batch.batchCode}`,
+                    transaction: t
+                });
+            }
         }
 
         await syncProductMetricsFromRecipes(t);
@@ -892,6 +1104,22 @@ exports.deleteBatch = async (req, res) => {
     } catch (err) {
         await t.rollback();
         res.status(400).json({ message: err.message });
+    }
+};
+
+exports.getInventoryTransactions = async (req, res) => {
+    try {
+        const list = await InventoryTransaction.findAll({
+            include: [
+                { model: Ingredient, as: 'ingredient', attributes: ['id', 'name', 'barcode', 'unit'] },
+                { model: InventoryBatch, as: 'batch', attributes: ['id', 'batchCode', 'expDate'] }
+            ],
+            order: [['id', 'DESC']],
+            limit: 100
+        });
+        res.json(list);
+    } catch (err) {
+        res.status(500).json({ message: err.message });
     }
 };
 

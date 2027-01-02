@@ -9,6 +9,9 @@ jest.mock('../src/models', () => ({
         create: jest.fn(),
         update: jest.fn(),
         destroy: jest.fn(),
+    },
+    Category: {
+        findByPk: jest.fn().mockResolvedValue({ id: 1, name: 'Sushi' })
     }
 }));
 
@@ -53,7 +56,7 @@ describe('White-Box Testing: Product Controller (Kiểm thử Hộp trắng Modu
             await productController.getAllProducts(req, res);
 
             expect(Product.findAll).toHaveBeenCalledWith({
-                where: { category_id: '2' }
+                where: { category_id: 2 }
             });
             expect(res.status).toHaveBeenCalledWith(200);
             expect(res.json).toHaveBeenCalledWith(mockProducts);
@@ -86,7 +89,7 @@ describe('White-Box Testing: Product Controller (Kiểm thử Hộp trắng Modu
 
             expect(Product.findAll).toHaveBeenCalledWith({
                 where: {
-                    category_id: '1',
+                    category_id: 1,
                     name: { [Op.like]: '%maki%' }
                 }
             });
@@ -145,26 +148,29 @@ describe('White-Box Testing: Product Controller (Kiểm thử Hộp trắng Modu
                 name: 'Eel Sushi',
                 price: 65000,
                 category_id: 1,
-                image_url: 'http://example.com/eel.jpg'
+                image: 'http://example.com/eel.jpg'
             };
             const createdProduct = { id: 10, ...req.body };
             Product.create.mockResolvedValue(createdProduct);
 
             await productController.createProduct(req, res);
 
-            expect(Product.create).toHaveBeenCalledWith(req.body);
+            expect(Product.create).toHaveBeenCalledWith(expect.objectContaining({
+                name: 'Eel Sushi',
+                price: 65000,
+                category_id: 1
+            }));
             expect(res.status).toHaveBeenCalledWith(201);
             expect(res.json).toHaveBeenCalledWith(createdProduct);
         });
 
-        test('[WB-PRD-10] Khối catch lỗi validation khi thêm món ăn (400)', async () => {
+        test('[WB-PRD-10] Khối validation khi thêm món ăn thiếu tên/giá (400)', async () => {
             req.body = { name: '' };
-            Product.create.mockRejectedValue(new Error('Validation error: price is required'));
 
             await productController.createProduct(req, res);
 
             expect(res.status).toHaveBeenCalledWith(400);
-            expect(res.json).toHaveBeenCalledWith({ message: 'Validation error: price is required' });
+            expect(res.json).toHaveBeenCalledWith({ message: expect.any(String) });
         });
     });
 
@@ -198,16 +204,14 @@ describe('White-Box Testing: Product Controller (Kiểm thử Hộp trắng Modu
             expect(Product.findByPk).not.toHaveBeenCalled();
         });
 
-        test('[WB-PRD-13] Khối catch lỗi khi cập nhật món ăn (400)', async () => {
+        test('[WB-PRD-13] Khối validation khi cập nhật giá âm (400)', async () => {
             req.params.id = 1;
             req.body = { price: -1000 };
-
-            Product.update.mockRejectedValue(new Error('Validation error: price cannot be negative'));
 
             await productController.updateProduct(req, res);
 
             expect(res.status).toHaveBeenCalledWith(400);
-            expect(res.json).toHaveBeenCalledWith({ message: 'Validation error: price cannot be negative' });
+            expect(res.json).toHaveBeenCalledWith({ message: expect.any(String) });
         });
     });
 

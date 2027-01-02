@@ -218,19 +218,15 @@ describe('White-box Testing: userController (Branch, Statement, Function & Path 
       });
       User.findByPk.mockResolvedValue(mockUser);
 
-      // Send empty / partial body to test fallback: fullName || user.fullName, etc.
+      // Send empty body: controller only updates explicitly sent fields & never leaks password
       const res = await request(app)
         .put('/api/users/profile')
         .set('Authorization', `Bearer ${customerToken}`)
         .send({});
 
       expect(res.statusCode).toBe(200);
-      expect(mockUser.update).toHaveBeenCalledWith({
-        fullName: 'Original Name',
-        email: 'orig@email.com',
-        phone: '0912345678',
-        avatar: 'orig.png'
-      });
+      expect(mockUser.update).toHaveBeenCalledWith({});
+      expect(res.body.user.password).toBeUndefined();
     });
 
     test('[WB-USR-UPPRF-03] Full profile update (200)', async () => {
@@ -289,7 +285,7 @@ describe('White-box Testing: userController (Branch, Statement, Function & Path 
         });
 
       expect(res.statusCode).toBe(400);
-      expect(res.body.message).toBe('Tài khoản hoặc số điện thoại đã tồn tại');
+      expect(res.body.message).toBe('Tài khoản, email hoặc số điện thoại đã tồn tại');
     });
 
     test('[WB-USR-CRU-02] Create user with default role "CUSTOMER" (role not provided)', async () => {
@@ -423,13 +419,13 @@ describe('White-box Testing: userController (Branch, Statement, Function & Path 
 
       expect(res.statusCode).toBe(200);
       expect(res.body.message).toBe('Cập nhật thành công');
+      // Điểm thưởng chỉ lưu cho vai trò CUSTOMER; khi đổi sang STAFF sẽ không ghi điểm
       expect(mockUser.update).toHaveBeenCalledWith({
         fullName: 'Full Admin Update',
         email: 'admin_up@test.com',
         phone: '0911223344',
         username: 'admin_up_user',
         avatar: 'new_avatar.png',
-        points: 150,
         role: 'STAFF',
         status: 'BLOCKED'
       });
@@ -480,12 +476,18 @@ describe('White-box Testing: userController (Branch, Statement, Function & Path 
         });
 
       expect(res.statusCode).toBe(200);
-      expect(mockUser.update).toHaveBeenCalledWith({
+      expect(mockUser.update).toHaveBeenCalledWith(expect.objectContaining({
         points: 200,
         fullName: 'Staff Edited Name',
         phone: '0988776655',
         avatar: 'staff_avatar.png'
-      });
+      }));
+      expect(mockUser.update).not.toHaveBeenCalledWith(expect.objectContaining({
+        role: 'ADMIN'
+      }));
+      expect(mockUser.update).not.toHaveBeenCalledWith(expect.objectContaining({
+        status: 'BLOCKED'
+      }));
     });
 
     test('[WB-USR-UPU-06] STAFF sends empty body (all non-admin defined checks evaluate to false)', async () => {

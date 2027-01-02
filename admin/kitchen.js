@@ -265,7 +265,7 @@ function renderBoard(orders) {
               <strong style="font-size:1.02rem; color:#004ac6">Đơn #${order.id}</strong>
               <span class="badge-inline" style="background:#ede9fe; color:#6d28d9; font-weight:800; font-size:0.74rem">Lượt ${roundNumber}</span>
             </div>
-            <span class="badge-inline" style="background:#f1f5f9; color:#0f172a; font-weight:800"><i class="fa-solid fa-utensils"></i> Bàn #${tableNumber}</span>
+            <span class="badge-inline" style="background:${String(order.orderType || '').toUpperCase() === 'DELIVERY' ? '#fef3c7; color:#b45309' : '#f1f5f9; color:#0f172a'}; font-weight:800"><i class="fa-solid ${String(order.orderType || '').toUpperCase() === 'DELIVERY' ? 'fa-motorcycle' : 'fa-utensils'}"></i> ${String(order.orderType || '').toUpperCase() === 'DELIVERY' ? 'Giao hàng' : `Bàn #${tableNumber}`}</span>
           </div>
 
           <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.8rem; color:#64748b; margin-bottom:0.6rem">

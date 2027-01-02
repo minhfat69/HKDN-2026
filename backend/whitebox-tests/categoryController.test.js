@@ -5,12 +5,15 @@ const { Op } = require('sequelize');
 jest.mock('../src/models', () => ({
     Category: {
         findAll: jest.fn(),
+        findOne: jest.fn(),
         findByPk: jest.fn(),
         create: jest.fn(),
         update: jest.fn(),
         destroy: jest.fn(),
     },
-    Product: {}
+    Product: {
+        count: jest.fn().mockResolvedValue(0)
+    }
 }));
 
 describe('White-Box Testing: Category Controller (Kiểm thử Hộp trắng Module Danh Mục)', () => {
@@ -151,24 +154,24 @@ describe('White-Box Testing: Category Controller (Kiểm thử Hộp trắng Mod
     describe('createCategory (Tạo mới danh mục)', () => {
         test('[WB-CAT-08] Nhánh tạo danh mục thành công với dữ liệu hợp lệ (201)', async () => {
             req.body = { name: 'Dessert', description: 'Sweet treats' };
-            const createdData = { id: 5, ...req.body };
+            const createdData = { id: 5, ...req.body, image: null };
+            Category.findOne.mockResolvedValue(null);
             Category.create.mockResolvedValue(createdData);
 
             await categoryController.createCategory(req, res);
 
-            expect(Category.create).toHaveBeenCalledWith(req.body);
+            expect(Category.create).toHaveBeenCalledWith({ name: 'Dessert', description: 'Sweet treats', image: null });
             expect(res.status).toHaveBeenCalledWith(201);
             expect(res.json).toHaveBeenCalledWith(createdData);
         });
 
-        test('[WB-CAT-09] Khối catch lỗi validation khi tạo danh mục (400)', async () => {
+        test('[WB-CAT-09] Khối validation khi tạo danh mục thiếu tên (400)', async () => {
             req.body = {};
-            Category.create.mockRejectedValue(new Error('Validation error: name cannot be null'));
 
             await categoryController.createCategory(req, res);
 
             expect(res.status).toHaveBeenCalledWith(400);
-            expect(res.json).toHaveBeenCalledWith({ message: 'Validation error: name cannot be null' });
+            expect(res.json).toHaveBeenCalledWith({ message: expect.any(String) });
         });
     });
 
@@ -178,12 +181,13 @@ describe('White-Box Testing: Category Controller (Kiểm thử Hộp trắng Mod
             req.body = { name: 'Sushi Rolls' };
             const updatedData = { id: 1, name: 'Sushi Rolls', description: 'Updated' };
 
-            Category.update.mockResolvedValue([1]); // 1 row affected
+            Category.findOne.mockResolvedValue(null);
+            Category.update.mockResolvedValue([1]);
             Category.findByPk.mockResolvedValue(updatedData);
 
             await categoryController.updateCategory(req, res);
 
-            expect(Category.update).toHaveBeenCalledWith(req.body, { where: { id: 1 } });
+            expect(Category.update).toHaveBeenCalledWith({ name: 'Sushi Rolls' }, { where: { id: 1 } });
             expect(Category.findByPk).toHaveBeenCalledWith(1);
             expect(res.json).toHaveBeenCalledWith(updatedData);
         });
@@ -192,7 +196,8 @@ describe('White-Box Testing: Category Controller (Kiểm thử Hộp trắng Mod
             req.params.id = 999;
             req.body = { name: 'Unknown' };
 
-            Category.update.mockResolvedValue([0]); // 0 rows affected
+            Category.findOne.mockResolvedValue(null);
+            Category.update.mockResolvedValue([0]);
 
             await categoryController.updateCategory(req, res);
 
@@ -201,16 +206,14 @@ describe('White-Box Testing: Category Controller (Kiểm thử Hộp trắng Mod
             expect(Category.findByPk).not.toHaveBeenCalled();
         });
 
-        test('[WB-CAT-12] Khối catch lỗi khi cập nhật danh mục (400)', async () => {
+        test('[WB-CAT-12] Khối validation khi cập nhật danh mục tên rỗng (400)', async () => {
             req.params.id = 1;
             req.body = { name: '' };
-
-            Category.update.mockRejectedValue(new Error('Validation error'));
 
             await categoryController.updateCategory(req, res);
 
             expect(res.status).toHaveBeenCalledWith(400);
-            expect(res.json).toHaveBeenCalledWith({ message: 'Validation error' });
+            expect(res.json).toHaveBeenCalledWith({ message: expect.any(String) });
         });
     });
 

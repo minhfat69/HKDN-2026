@@ -14,7 +14,11 @@ const {
 router.get('/members/lookup', operationsController.lookupMemberByPhone);
 router.post('/discount/preview', operationsController.previewDiscount);
 router.get('/vouchers', optionalVerifyToken, operationsController.getAllVouchers);
-router.post('/delivery/order', optionalVerifyToken, operationsController.createDeliveryOrder);
+
+// L02: Đặt đơn giao hàng bắt buộc đăng nhập (tạo đơn PENDING/UNPAID) & kiểm tra / tạo QR thanh toán cho đơn của chính mình
+router.post('/delivery/order', verifyToken, operationsController.createDeliveryOrder);
+router.get('/delivery/my-orders/:id/payment-status', verifyToken, operationsController.getMyDeliveryPaymentStatus);
+router.post('/delivery/my-orders/:id/payment-qr', verifyToken, operationsController.getMyDeliveryPaymentQr);
 
 // Tìm kiếm danh sách thành viên (chỉ Lễ tân / Thu ngân / Admin — tránh lộ danh bạ khách hàng)
 router.get('/members/search', verifyToken, isHostOrStaffOrAdmin, operationsController.searchMembers);
@@ -29,8 +33,9 @@ router.get('/shifts/logs', verifyToken, isStaffOrAdmin, operationsController.get
 router.post('/shifts/open', verifyToken, isStaffOrAdmin, operationsController.openShift);
 router.post('/shifts/close', verifyToken, isStaffOrAdmin, operationsController.closeShift);
 
-// Kho FEFO, Công thức định lượng (Recipe) & Báo cáo P&L
+// Kho FEFO, Lịch sử giao dịch kho (L07), Công thức định lượng (Recipe) & Báo cáo P&L
 router.get('/inventory', verifyToken, isKitchenOrStaffOrAdmin, operationsController.getInventory);
+router.get('/inventory/transactions', verifyToken, isKitchenOrStaffOrAdmin, operationsController.getInventoryTransactions);
 router.post('/inventory/import-barcode', verifyToken, isAdmin, operationsController.importStockByBarcode);
 router.put('/inventory/ingredients/:id', verifyToken, isAdmin, operationsController.updateIngredient);
 router.delete('/inventory/ingredients/:id', verifyToken, isAdmin, operationsController.deleteIngredient);

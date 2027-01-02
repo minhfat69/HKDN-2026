@@ -5,14 +5,21 @@ jest.mock('../src/models', () => ({
     Reservation: {
         findAll: jest.fn(),
         findByPk: jest.fn(),
-        create: jest.fn()
+        create: jest.fn(),
+        count: jest.fn()
     },
     RestaurantTable: {
+        findAll: jest.fn(),
+        findByPk: jest.fn(),
         findOne: jest.fn(),
         update: jest.fn()
     },
-    User: {},
-
+    User: {
+        findOne: jest.fn()
+    },
+    Notification: {
+        create: jest.fn()
+    },
     sequelize: {
         transaction: jest.fn(),
         where: jest.fn(),
@@ -22,22 +29,27 @@ jest.mock('../src/models', () => ({
     }
 }));
 
-describe('BVA Testing: Reservation Controller', () => {
+function futureSlot(hour = 18, minute = 0) {
+    const d = new Date();
+    d.setDate(d.getDate() + 2);
+    d.setHours(hour, minute, 0, 0);
+    return d.toISOString();
+}
 
+describe('BVA Testing: Reservation Controller', () => {
     let req;
     let res;
     let next;
     let transaction;
 
     beforeEach(() => {
+        jest.clearAllMocks();
 
         req = {
             body: {},
             params: {},
             query: {},
-            user: {
-                id: 1
-            }
+            user: { id: 1, role: 'HOST' }
         };
 
         res = {
@@ -48,312 +60,241 @@ describe('BVA Testing: Reservation Controller', () => {
         next = jest.fn();
 
         transaction = {
-            commit: jest.fn(),
-            rollback: jest.fn()
+            commit: jest.fn().mockResolvedValue(),
+            rollback: jest.fn().mockResolvedValue()
         };
 
         sequelize.transaction.mockResolvedValue(transaction);
-
-        jest.clearAllMocks();
-
-        sequelize.transaction.mockResolvedValue(transaction);
+        sequelize.where.mockReturnValue({});
+        sequelize.fn.mockReturnValue({});
+        sequelize.col.mockReturnValue({});
+        sequelize.literal.mockReturnValue({});
+        Reservation.count.mockResolvedValue(0);
+        RestaurantTable.update.mockResolvedValue([1]);
     });
 
-
-
-    describe('BVA - createReservation: numberOfGuests', () => {
-
+    describe('BVA - createReservation: numberOfGuests & working hours (08:00-21:00)', () => {
         test('[BVA-RES-01] Min boundary: numberOfGuests = 1', async () => {
-
             req.body = {
-                guestName: 'Trí',
+                guestName: 'Trí Nguyễn',
                 guestPhone: '0900000001',
-                reservationTime: '2026-08-25T18:00:00',
+                reservationTime: futureSlot(18, 0),
                 numberOfGuests: 1
             };
 
             Reservation.findAll.mockResolvedValue([]);
-
-            const mockTable = {
-                id: 1,
-                tableNumber: 1,
-                capacity: 4
-            };
-
-            RestaurantTable.findOne.mockResolvedValue(mockTable);
-
-            const mockReservation = {
-                toJSON: () => ({
-                    id: 1,
-                    ...req.body
-                })
-            };
-
-            Reservation.create.mockResolvedValue(mockReservation);
+            RestaurantTable.findAll.mockResolvedValue([
+                { id: 1, tableNumber: 1, capacity: 4, status: 'AVAILABLE' }
+            ]);
+            Reservation.create.mockResolvedValue({
+                toJSON: () => ({ id: 1, ...req.body })
+            });
 
             await reservationController.createReservation(req, res, next);
 
             expect(Reservation.create).toHaveBeenCalled();
-
             expect(res.status).toHaveBeenCalledWith(201);
-
             expect(transaction.commit).toHaveBeenCalled();
         });
 
-
         test('[BVA-RES-02] Below minimum: numberOfGuests = 0', async () => {
-
             req.body = {
-                guestName: 'Trí',
+                guestName: 'Trí Nguyễn',
                 guestPhone: '0900000001',
-                reservationTime: '2026-08-25T18:00:00',
+                reservationTime: futureSlot(18, 0),
                 numberOfGuests: 0
             };
-
-            Reservation.findAll.mockResolvedValue([]);
-
-            RestaurantTable.findOne.mockResolvedValue(null);
 
             await reservationController.createReservation(req, res, next);
 
             expect(res.status).toHaveBeenCalledWith(400);
-
             expect(transaction.rollback).toHaveBeenCalled();
         });
 
-
         test('[BVA-RES-03] Just above minimum: numberOfGuests = 2', async () => {
-
             req.body = {
-                guestName: 'Trí',
+                guestName: 'Trí Nguyễn',
                 guestPhone: '0900000001',
-                reservationTime: '2026-08-25T18:00:00',
+                reservationTime: futureSlot(18, 0),
                 numberOfGuests: 2
             };
 
             Reservation.findAll.mockResolvedValue([]);
-
-            const mockTable = {
-                id: 2,
-                tableNumber: 2,
-                capacity: 4
-            };
-
-            RestaurantTable.findOne.mockResolvedValue(mockTable);
-
+            RestaurantTable.findAll.mockResolvedValue([
+                { id: 2, tableNumber: 2, capacity: 4, status: 'AVAILABLE' }
+            ]);
             Reservation.create.mockResolvedValue({
-                toJSON: () => ({
-                    id: 2,
-                    ...req.body
-                })
+                toJSON: () => ({ id: 2, ...req.body })
             });
 
             await reservationController.createReservation(req, res, next);
 
             expect(res.status).toHaveBeenCalledWith(201);
-
             expect(transaction.commit).toHaveBeenCalled();
         });
 
+        test('[BVA-RES-03B] Outside working hours (22:00 > 21:00) -> 400', async () => {
+            req.body = {
+                guestName: 'Trí Nguyễn',
+                guestPhone: '0900000001',
+                reservationTime: futureSlot(22, 0),
+                numberOfGuests: 2
+            };
+
+            await reservationController.createReservation(req, res, next);
+
+            expect(res.status).toHaveBeenCalledWith(400);
+            expect(transaction.rollback).toHaveBeenCalled();
+        });
     });
 
-
     describe('BVA - Table Capacity', () => {
-
         test('[BVA-RES-04] Exact boundary: guests = table capacity = 4', async () => {
-
             req.body = {
-                guestName: 'Trí',
+                guestName: 'Trí Nguyễn',
                 guestPhone: '0900000001',
-                reservationTime: '2026-08-25T18:00:00',
+                reservationTime: futureSlot(18, 0),
                 numberOfGuests: 4
             };
 
             Reservation.findAll.mockResolvedValue([]);
-
-            const mockTable = {
-                id: 1,
-                tableNumber: 1,
-                capacity: 4
-            };
-
-            RestaurantTable.findOne.mockResolvedValue(mockTable);
-
+            RestaurantTable.findAll.mockResolvedValue([
+                { id: 1, tableNumber: 1, capacity: 4, status: 'AVAILABLE' }
+            ]);
             Reservation.create.mockResolvedValue({
-                toJSON: () => ({
-                    id: 1,
-                    ...req.body
-                })
+                toJSON: () => ({ id: 1, ...req.body })
             });
 
             await reservationController.createReservation(req, res, next);
 
-            expect(RestaurantTable.findOne).toHaveBeenCalled();
-
+            expect(RestaurantTable.findAll).toHaveBeenCalled();
             expect(res.status).toHaveBeenCalledWith(201);
         });
 
-
-        test('[BVA-RES-05] Above boundary: guests = 5 but only capacity = 4', async () => {
-
+        test('[BVA-RES-05] Above boundary: guests = 5 but only capacity = 4 -> 409 conflict', async () => {
             req.body = {
-                guestName: 'Trí',
+                guestName: 'Trí Nguyễn',
                 guestPhone: '0900000001',
-                reservationTime: '2026-08-25T18:00:00',
+                reservationTime: futureSlot(18, 0),
                 numberOfGuests: 5
             };
 
             Reservation.findAll.mockResolvedValue([]);
-
-            RestaurantTable.findOne.mockResolvedValue(null);
+            RestaurantTable.findAll.mockResolvedValue([
+                { id: 1, tableNumber: 1, capacity: 4, status: 'AVAILABLE' }
+            ]);
 
             await reservationController.createReservation(req, res, next);
 
-            expect(res.status).toHaveBeenCalledWith(400);
-
+            expect(res.status).toHaveBeenCalledWith(409);
             expect(transaction.rollback).toHaveBeenCalled();
         });
-
     });
 
-
-
-    describe('BVA - checkIn time boundary ±30 minutes', () => {
-
-        test('[BVA-RES-06] Lower boundary: exactly 30 minutes before', async () => {
-
-            const now = new Date();
-
-            const reservationTime =
-                new Date(now.getTime() + 30 * 60 * 1000);
-
+    describe('BVA - checkIn workflow rules (CONFIRMED -> CHECKED_IN)', () => {
+        test('[BVA-RES-06] Valid check-in from CONFIRMED with BOOKED table', async () => {
             req.params.id = 1;
-
             const reservation = {
                 id: 1,
                 table_id: 1,
                 status: 'CONFIRMED',
-                reservationTime,
-                save: jest.fn()
+                save: jest.fn().mockResolvedValue(true)
+            };
+            const table = {
+                id: 1,
+                tableNumber: 1,
+                status: 'BOOKED',
+                update: jest.fn().mockResolvedValue(true)
             };
 
             Reservation.findByPk.mockResolvedValue(reservation);
+            RestaurantTable.findByPk.mockResolvedValue(table);
 
             await reservationController.checkIn(req, res, next);
 
+            expect(reservation.status).toBe('CHECKED_IN');
             expect(reservation.save).toHaveBeenCalled();
-
+            expect(table.update).toHaveBeenCalledWith({ status: 'OCCUPIED' }, expect.any(Object));
             expect(transaction.commit).toHaveBeenCalled();
         });
 
-
-        test('[BVA-RES-07] Below lower boundary: more than 30 minutes early', async () => {
-
-            const now = new Date();
-
-            const reservationTime =
-                new Date(now.getTime() + 31 * 60 * 1000);
-
+        test('[BVA-RES-07] Reject check-in when reservation is still PENDING -> 400', async () => {
             req.params.id = 1;
-
             Reservation.findByPk.mockResolvedValue({
                 id: 1,
                 table_id: 1,
-                status: 'CONFIRMED',
-                reservationTime
+                status: 'PENDING'
             });
 
             await reservationController.checkIn(req, res, next);
 
             expect(res.status).toHaveBeenCalledWith(400);
-
             expect(transaction.rollback).toHaveBeenCalled();
         });
 
-
-       test('[BVA-RES-08] Upper boundary: exactly 30 minutes after', async () => {
-
-    const now = new Date();
-
-    jest.useFakeTimers();
-    jest.setSystemTime(now);
-
-    const reservationTime =
-        new Date(now.getTime() - 30 * 60 * 1000);
-
-    req.params.id = 1;
-
-    const reservation = {
-        id: 1,
-        table_id: 1,
-        status: 'PENDING',
-        reservationTime,
-        save: jest.fn().mockResolvedValue(true)
-    };
-
-    Reservation.findByPk.mockResolvedValue(reservation);
-
-    await reservationController.checkIn(req, res, next);
-
-    expect(reservation.save).toHaveBeenCalled();
-
-    expect(transaction.commit).toHaveBeenCalled();
-
-    jest.useRealTimers();
-});
-
-        test('[BVA-RES-09] Above upper boundary: more than 30 minutes late', async () => {
-
-            const now = new Date();
-
-            const reservationTime =
-                new Date(now.getTime() - 31 * 60 * 1000);
-
+        test('[BVA-RES-08] Reject check-in when assigned table is already OCCUPIED -> 409', async () => {
             req.params.id = 1;
-
             Reservation.findByPk.mockResolvedValue({
                 id: 1,
                 table_id: 1,
                 status: 'CONFIRMED',
-                reservationTime
+                save: jest.fn()
+            });
+            RestaurantTable.findByPk.mockResolvedValue({
+                id: 1,
+                tableNumber: 1,
+                status: 'OCCUPIED'
+            });
+
+            await reservationController.checkIn(req, res, next);
+
+            expect(res.status).toHaveBeenCalledWith(409);
+            expect(transaction.rollback).toHaveBeenCalled();
+        });
+
+        test('[BVA-RES-09] Reject check-in when reservation is CANCELLED -> 400', async () => {
+            req.params.id = 1;
+            Reservation.findByPk.mockResolvedValue({
+                id: 1,
+                table_id: 1,
+                status: 'CANCELLED'
             });
 
             await reservationController.checkIn(req, res, next);
 
             expect(res.status).toHaveBeenCalledWith(400);
-
             expect(transaction.rollback).toHaveBeenCalled();
         });
-
     });
 
-
     describe('BVA - Reservation Status', () => {
-
-        test('[BVA-RES-10] Boundary valid: PENDING -> CONFIRMED', async () => {
-
+        test('[BVA-RES-10] Boundary valid: PENDING -> CONFIRMED updates table to BOOKED', async () => {
             req.params.id = 1;
-
             const reservation = {
                 id: 1,
+                table_id: 1,
                 status: 'PENDING',
-                save: jest.fn()
+                save: jest.fn().mockResolvedValue(true)
+            };
+            const table = {
+                id: 1,
+                tableNumber: 1,
+                status: 'AVAILABLE',
+                update: jest.fn().mockResolvedValue(true)
             };
 
             Reservation.findByPk.mockResolvedValue(reservation);
+            RestaurantTable.findByPk.mockResolvedValue(table);
 
             await reservationController.confirmReservation(req, res, next);
 
             expect(reservation.status).toBe('CONFIRMED');
-
             expect(reservation.save).toHaveBeenCalled();
+            expect(table.update).toHaveBeenCalledWith({ status: 'BOOKED' }, expect.any(Object));
         });
 
-
         test('[BVA-RES-11] Invalid boundary: CONFIRMED cannot confirm again', async () => {
-
             req.params.id = 1;
-
             Reservation.findByPk.mockResolvedValue({
                 id: 1,
                 status: 'CONFIRMED',
@@ -365,15 +306,14 @@ describe('BVA Testing: Reservation Controller', () => {
             expect(res.status).toHaveBeenCalledWith(400);
         });
 
-
         test('[BVA-RES-12] Valid cancel boundary: PENDING', async () => {
-
             req.params.id = 1;
-
             const reservation = {
                 id: 1,
+                table_id: 1,
                 status: 'PENDING',
-                save: jest.fn()
+                note: null,
+                save: jest.fn().mockResolvedValue(true)
             };
 
             Reservation.findByPk.mockResolvedValue(reservation);
@@ -381,19 +321,17 @@ describe('BVA Testing: Reservation Controller', () => {
             await reservationController.cancelReservation(req, res, next);
 
             expect(reservation.status).toBe('CANCELLED');
-
             expect(reservation.save).toHaveBeenCalled();
         });
-
 
         test('[BVA-RES-13] Valid cancel boundary: CONFIRMED', async () => {
-
             req.params.id = 1;
-
             const reservation = {
                 id: 1,
+                table_id: 1,
                 status: 'CONFIRMED',
-                save: jest.fn()
+                note: null,
+                save: jest.fn().mockResolvedValue(true)
             };
 
             Reservation.findByPk.mockResolvedValue(reservation);
@@ -401,15 +339,11 @@ describe('BVA Testing: Reservation Controller', () => {
             await reservationController.cancelReservation(req, res, next);
 
             expect(reservation.status).toBe('CANCELLED');
-
             expect(reservation.save).toHaveBeenCalled();
         });
 
-
         test('[BVA-RES-14] Invalid cancel boundary: CHECKED_IN', async () => {
-
             req.params.id = 1;
-
             Reservation.findByPk.mockResolvedValue({
                 id: 1,
                 status: 'CHECKED_IN',
@@ -420,7 +354,5 @@ describe('BVA Testing: Reservation Controller', () => {
 
             expect(res.status).toHaveBeenCalledWith(400);
         });
-
     });
-
 });

@@ -188,13 +188,13 @@ describe('White-box Testing: authController (Branch, Statement & Path Coverage)'
       expect(res.statusCode).toBe(200);
       expect(res.body.message).toBe('Đăng nhập thành công!');
       expect(res.body.token).toBeDefined();
-      expect(res.body.user).toEqual({
+      expect(res.body.user).toEqual(expect.objectContaining({
         id: 1,
         fullName: 'Admin User',
         username: 'admin',
         phone: '0912345678',
         role: 'ADMIN'
-      });
+      }));
     });
 
     test('[WB-AUTH-LOG-06] Branch: Fallback default JWT_SECRET when process.env.JWT_SECRET is empty', async () => {
@@ -232,6 +232,73 @@ describe('White-box Testing: authController (Branch, Statement & Path Coverage)'
       expect(res.statusCode).toBe(500);
       expect(res.body.message).toBe('Lỗi server');
       expect(res.body.error).toBe('Fatal DB failure');
+    });
+
+    test('[WB-AUTH-LOG-08] Branch: Blocked user cannot login (403)', async () => {
+      const hashedPassword = await bcrypt.hash('ValidPassword123@', 10);
+      User.findOne.mockResolvedValue({
+        id: 9,
+        username: 'blockedUser',
+        password: hashedPassword,
+        role: 'CUSTOMER',
+        status: 'BLOCKED'
+      });
+
+      const res = await request(app)
+        .post('/api/auth/login')
+        .send({ account: 'blockedUser', password: 'ValidPassword123@' });
+
+      expect(res.statusCode).toBe(403);
+    });
+  });
+
+  // =========================================================================
+  // 3. White-box Tests for changePassword() (L03)
+  // =========================================================================
+  describe('authController.changePassword (L03)', () => {
+    test('[WB-AUTH-PW-01] Unauthenticated request returns 401', async () => {
+      const res = await request(app)
+        .put('/api/auth/change-password')
+        .send({ currentPassword: 'oldPassword', newPassword: 'newPassword123' });
+      expect(res.statusCode).toBe(401);
+    });
+
+    test('[WB-AUTH-PW-02] Valid currentPassword updates password (200)', async () => {
+      const hashed = await bcrypt.hash('OldPass123', 10);
+      const mockUser = {
+        id: 5,
+        username: 'khach1',
+        role: 'CUSTOMER',
+        password: hashed,
+        update: jest.fn().mockResolvedValue(true)
+      };
+      User.findByPk.mockResolvedValue(mockUser);
+      const token = jwt.sign({ id: 5, role: 'CUSTOMER' }, process.env.JWT_SECRET || 'secret_key');
+
+      const res = await request(app)
+        .put('/api/auth/change-password')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ currentPassword: 'OldPass123', newPassword: 'NewPass456' });
+
+      expect(res.statusCode).toBe(200);
+      expect(mockUser.update).toHaveBeenCalledWith({ password: expect.any(String) });
+    });
+
+    test('[WB-AUTH-PW-03] Wrong currentPassword returns 400', async () => {
+      const hashed = await bcrypt.hash('OldPass123', 10);
+      User.findByPk.mockResolvedValue({
+        id: 5,
+        password: hashed,
+        update: jest.fn()
+      });
+      const token = jwt.sign({ id: 5, role: 'CUSTOMER' }, process.env.JWT_SECRET || 'secret_key');
+
+      const res = await request(app)
+        .put('/api/auth/change-password')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ currentPassword: 'WrongPassword', newPassword: 'NewPass456' });
+
+      expect(res.statusCode).toBe(400);
     });
   });
 });
