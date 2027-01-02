@@ -356,7 +356,26 @@ function getCartSubtotal() {
     return cart.reduce((sum, item) => sum + item.quantity * Number(item.price || 0), 0);
 }
 
+let menuCartSyncTimer = null;
+function syncMenuCartToDb() {
+    if (typeof isLogin !== "function" || !isLogin()) return;
+    if (menuCartSyncTimer) clearTimeout(menuCartSyncTimer);
+    menuCartSyncTimer = setTimeout(() => {
+        api("/api/cart", {
+            method: "PUT",
+            body: JSON.stringify({
+                items: cart.map(i => ({
+                    product_id: Number(i.id),
+                    quantity: Number(i.quantity || 1),
+                    note: i.note || ""
+                }))
+            })
+        }).catch(() => {});
+    }, 400);
+}
+
 async function refreshDiscountAndRenderCart() {
+    syncMenuCartToDb();
     const subtotal = getCartSubtotal();
     if (subtotal > 0 && (orderCustomerState.voucherCode || (orderCustomerState.customerType === "MEMBER" && orderCustomerState.memberUser))) {
         try {

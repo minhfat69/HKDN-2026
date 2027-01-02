@@ -143,13 +143,15 @@ describe('State Transition Testing (Kiểm thử Chuyển đổi Trạng thái)'
 
         test('[ST-ORD-004] READY -> COMPLETED: Staff hoàn tất đơn hàng / thanh toán', async () => {
             req.params = { id: 100 };
-            req.body = { paymentMethod: 'CASH' };
+            req.body = { paymentMethod: 'CASH', cashGiven: 120000 };
 
             const mockOrder = {
                 id: 100,
                 status: 'READY',
                 paymentStatus: 'UNPAID',
-                finalPrice: 100000,
+                totalPrice: 100000,
+                discountAmount: 0,
+                finalPrice: 108000,
                 table_id: 1,
                 update: jest.fn().mockImplementation(function (fields) {
                     Object.assign(this, fields);
@@ -253,7 +255,8 @@ describe('State Transition Testing (Kiểm thử Chuyển đổi Trạng thái)'
                 fullName: 'Nguyen Van A',
                 phone: '0901234567',
                 points: 100,
-                increment: jest.fn()
+                totalSpent: 0,
+                update: jest.fn().mockResolvedValue()
             };
             const mockOrder = {
                 id: 102,
@@ -274,8 +277,11 @@ describe('State Transition Testing (Kiểm thử Chuyển đổi Trạng thái)'
 
             expect(mockOrder.update).toHaveBeenCalledWith({ isPointsAdded: true }, expect.any(Object));
             expect(mockOrder.isPointsAdded).toBe(true);
-            expect(mockUser.increment).toHaveBeenCalledWith('points', { by: 10000, transaction: expect.any(Object) });
-            expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ earnedPoints: 10000 }));
+            expect(mockUser.update).toHaveBeenCalledWith(
+                expect.objectContaining({ points: 2100, totalSpent: 200000 }),
+                expect.any(Object)
+            );
+            expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ earnedPoints: 2000 }));
         });
     });
 
@@ -284,8 +290,9 @@ describe('State Transition Testing (Kiểm thử Chuyển đổi Trạng thái)'
     // =========================================================================
     describe('Order Item Status State Transitions (order_items.status)', () => {
         test('[ST-ITEM-001] START -> WAITING: Món ăn được tạo trong đơn hàng với trạng thái chờ', async () => {
+            req.user = { id: 1, role: 'STAFF' };
             req.body = {
-                table_id: 1,
+                table_id: 99,
                 items: [{ product_id: 10, quantity: 1, note: 'Không hành' }]
             };
 
@@ -295,10 +302,10 @@ describe('State Transition Testing (Kiểm thử Chuyển đổi Trạng thái)'
 
             await orderController.createOrder(req, res, next);
 
-            // Kiểm tra bulkCreate được gọi
+            // Kiểm tra bulkCreate được gọi với trạng thái WAITING
             expect(OrderItem.bulkCreate).toHaveBeenCalledWith(
                 expect.arrayContaining([
-                    expect.objectContaining({ product_id: 10, quantity: 1, order_id: 103 })
+                    expect.objectContaining({ product_id: 10, quantity: 1, order_id: 103, status: 'WAITING' })
                 ]),
                 expect.any(Object)
             );

@@ -426,6 +426,10 @@ async function renderOrders(content) {
                         .join(", ");
                     const stKey = String(order.status || "PENDING").toUpperCase();
                     const payText = String(order.paymentStatus || "").toUpperCase() === "PAID" ? "Đã thanh toán" : "Chưa thanh toán";
+                    const isDelivery = String(order.orderType || "").toUpperCase() === "DELIVERY";
+                    const locationBadge = isDelivery
+                        ? `• 🛵 Giao hàng`
+                        : (order.RestaurantTable?.tableNumber ? `• Bàn #${order.RestaurantTable.tableNumber}` : "");
 
                     return `
                     <div class="history-item">
@@ -433,7 +437,7 @@ async function renderOrders(content) {
                         <div class="history-top">
 
                             <span class="history-title">
-                                Đơn hàng #${order.id} ${order.RestaurantTable?.tableNumber ? `• Bàn #${order.RestaurantTable.tableNumber}` : ""}
+                                Đơn hàng #${order.id} ${locationBadge}
                             </span>
 
                             <span class="history-date">
@@ -448,7 +452,9 @@ async function renderOrders(content) {
                         <div class="history-info">
 
                             Trạng thái: <strong>${statusLabels[stKey] || stKey}</strong> • ${payText}
+                            ${isDelivery && order.deliveryAddress ? `<br>📍 Giao đến: ${escapeSettingHtml(order.deliveryAddress)}` : ""}
                             ${itemsList ? `<br>Món đã gọi: ${itemsList}` : ""}
+                            ${isDelivery && payText !== "Đã thanh toán" && stKey !== "CANCELLED" ? `<br><a href="delivery.html" style="color:#facc15; text-decoration:underline; font-weight:600;">→ Mở trang Giao hàng để thanh toán QR</a>` : ""}
 
                         </div>
 
@@ -730,7 +736,7 @@ async function renderReviews(content) {
         /*================ API CŨ ================*/
 
         const data =
-            await api("/api/reviews");
+            await api("/api/reviews?page=1&limit=200");
 
 
         const reviews =

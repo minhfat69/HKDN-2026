@@ -16,3 +16,6 @@ output/
 
 # Local self-signed SSL certificates for LAN HTTPS testing
 backend/certs/
+
+# Local MySQL database dump files
+backend/appdatmon_export.sql

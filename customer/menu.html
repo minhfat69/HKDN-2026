@@ -13,7 +13,7 @@
     <link rel="stylesheet" href="./css/layout.css">
     <link rel="stylesheet" href="./css/menu.css">
     <link rel="stylesheet" href="./css/qr.css">
-    <link rel="stylesheet" href="./css/responsive.css?v=2.6.0">
+    <link rel="stylesheet" href="./css/responsive.css?v=2.7.0">
 </head>
 
 <body data-menu-mode="catalog">
@@ -38,7 +38,10 @@
             Đặt bàn trước để giữ chỗ đẹp, hoặc quét mã <strong>QR tại bàn</strong> để mở giao diện gọi món trực tiếp xuống Bếp.
         </div>
         <div style="display:flex; flex-wrap:wrap; gap:10px;">
-            <a href="booking.html" class="btn btn-primary" style="text-decoration:none;">
+            <a href="delivery.html" class="btn btn-primary" style="text-decoration:none;">
+                <i class="fa-solid fa-motorcycle"></i> Đặt Giao Hàng
+            </a>
+            <a href="booking.html" class="btn btn-secondary" style="text-decoration:none;">
                 <i class="fa-solid fa-calendar-check"></i> Đặt bàn trước
             </a>
             <button type="button" id="openQrFromMenuBtn" class="btn btn-secondary">
@@ -107,8 +110,8 @@
     <div class="footer-bottom">© 2026 FutureSuShi — 128 Lê Lợi, Phường Bến Thành, Quận 1, TP. Hồ Chí Minh</div>
 </footer>
 
-<script src="https://unpkg.com/html5-qrcode"></script>
-<script src="./js/app.js?v=2.6.0"></script>
+<script src="https://unpkg.com/html5-qrcode@2.3.8"></script>
+<script src="./js/app.js?v=2.7.0"></script>
 <script src="./js/qr.js"></script>
 <script src="./js/menu.js"></script>
 

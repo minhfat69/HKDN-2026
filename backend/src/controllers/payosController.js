@@ -114,14 +114,14 @@ exports.createPaymentLink = async (req, res, next) => {
             const order = await Order.findByPk(orderId, { include: [{ model: User, as: 'User' }] });
             if (!order) return res.status(404).json({ message: "Không tìm thấy đơn hàng" });
 
-            const baseSub = Number(order.totalPrice ?? order.finalPrice ?? 0);
-            const baseDisc = Number(order.discountAmount || 0);
-            const baseTaxable = Math.max(0, baseSub - baseDisc);
-            const baseVat = Number(order.vatAmount || 0) > 0 ? Number(order.vatAmount) : Math.round(baseTaxable * 0.08);
-            amount = baseTaxable + baseVat;
-            if (Number(order.vatAmount || 0) <= 0 && baseVat > 0) {
-                await order.update({ vatRate: 8, vatAmount: baseVat, finalPrice: amount });
-            }
+        const baseSub = Number(order.totalPrice ?? order.finalPrice ?? 0);
+        const baseDisc = Math.min(Number(order.discountAmount || 0), baseSub);
+        const baseTaxable = Math.max(0, baseSub - baseDisc);
+        const baseVat = Math.round(baseTaxable * 0.08);
+        amount = baseTaxable + baseVat;
+        if (Math.round(Number(order.vatAmount || 0)) !== baseVat || Math.round(Number(order.finalPrice || 0)) !== amount) {
+            await order.update({ vatRate: 8, vatAmount: baseVat, finalPrice: amount });
+        }
 
             if (voucherCode !== undefined && String(voucherCode || '').trim() !== '') {
                 const cleanCode = String(voucherCode).trim().toUpperCase();

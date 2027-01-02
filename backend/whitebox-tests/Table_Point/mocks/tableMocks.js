@@ -7,7 +7,8 @@ const RestaurantTable = {
 };
 
 const Reservation = {
-    findOne: jest.fn()
+    findOne: jest.fn(),
+    update: jest.fn().mockResolvedValue([1])
 };
 
 const Order = {

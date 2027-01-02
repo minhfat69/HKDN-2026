@@ -5,12 +5,12 @@ const {
 } = require('../mocks/pointMocks');
 
 jest.mock(
-    '../../../../../backend/src/models',
+    '../../../src/models',
     () => require('../mocks/pointMocks')
 );
 
 const pointController =
-    require('../../../../../backend/src/controllers/pointController');
+    require('../../../src/controllers/pointController');
 
 const {
     createMockResponse,
@@ -109,11 +109,11 @@ describe('Point Controller - addPointsFromOrder', () => {
 
             expect(
                 User.findOne
-            ).toHaveBeenCalledWith({
+            ).toHaveBeenCalledWith(expect.objectContaining({
                 where: {
                     phone: '0900000000'
                 }
-            });
+            }));
 
             expect(
                 res.status
@@ -172,7 +172,7 @@ describe('Point Controller - addPointsFromOrder', () => {
 
             expect(
                 Order.findByPk
-            ).toHaveBeenCalledWith(999);
+            ).toHaveBeenCalledWith(999, expect.objectContaining({ transaction: expect.any(Object) }));
 
             expect(
                 res.status
@@ -335,8 +335,8 @@ describe('Point Controller - addPointsFromOrder', () => {
                 phone: '0900000000',
                 fullName: 'Nguyễn Văn A',
                 points: 100,
-
-                increment: jest.fn()
+                totalSpent: 0,
+                update: jest.fn()
                     .mockResolvedValue()
             };
 
@@ -363,15 +363,18 @@ describe('Point Controller - addPointsFromOrder', () => {
                 next
             );
 
-            // 200000 * 0.05 = 10000
-            const expectedPoints = 10000;
+            // Tỉ lệ tích điểm hiện hành: 1% giá trị đơn (200000 * 0.01 = 2000 điểm)
+            const expectedPoints = 2000;
 
             expect(
-                user.increment
+                user.update
             ).toHaveBeenCalledWith(
-                'points',
+                expect.objectContaining({
+                    points: 100 + expectedPoints,
+                    totalSpent: 200000,
+                    tier: 'MEMBER'
+                }),
                 {
-                    by: expectedPoints,
                     transaction
                 }
             );
@@ -396,8 +399,9 @@ describe('Point Controller - addPointsFromOrder', () => {
             ).toHaveBeenCalledWith({
                 message:
                     'Tích điểm thành công cho khách hàng Nguyễn Văn A',
-                earnedPoints: 10000,
-                totalPoints: 10100
+                earnedPoints: 2000,
+                totalPoints: 2100,
+                tier: 'MEMBER'
             });
 
             expect(

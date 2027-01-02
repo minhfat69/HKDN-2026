@@ -449,7 +449,7 @@ async function loadHeader() {
     try {
 
         const response =
-            await fetch("./header.html?v=2.6.0");
+            await fetch("./header.html?v=2.7.0");
 
         if (!response.ok) {
 

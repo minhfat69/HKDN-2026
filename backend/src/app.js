@@ -68,6 +68,7 @@ const waitlistRoutes = require('./routes/waitlistRoutes');
 const operationsRoutes = require('./routes/operationsRoutes');
 const chatbotRoutes = require('./routes/chatbotRoutes');
 const contactRoutes = require('./routes/contactRoutes');
+const cartRoutes = require('./routes/cartRoutes');
 
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
@@ -85,9 +86,10 @@ app.use('/api/payments', paymentRoutes);
 app.use('/api/waitlist', waitlistRoutes);
 app.use('/api/ops', operationsRoutes);
 app.use('/api/chatbot', chatbotRoutes);
+app.use('/api/cart', cartRoutes);
 app.use('/api', contactRoutes);
 
-// Trả về IP LAN thật của máy chủ để tạo link mã QR bàn mở được trực tiếp trên điện thoại
+// Trả về IP LAN thật (hoặc PUBLIC_BASE_URL nếu đã triển khai công khai) để tạo link mã QR bàn mở được trực tiếp trên điện thoại
 app.get('/api/system/network-info', (req, res) => {
     const lanIps = Object.values(os.networkInterfaces())
         .flat()
@@ -96,13 +98,15 @@ app.get('/api/system/network-info', (req, res) => {
     const primaryLanIp = lanIps[0] || null;
     const httpPort = Number(process.env.PORT || 3000);
     const httpsPort = Number(process.env.HTTPS_PORT || 3443);
+    const publicBaseUrl = String(process.env.PUBLIC_BASE_URL || '').trim().replace(/\/$/, '') || null;
     res.json({
         lanIp: primaryLanIp,
         lanIps,
         httpPort,
         httpsPort,
-        lanHttpOrigin: primaryLanIp ? `http://${primaryLanIp}:${httpPort}` : null,
-        lanHttpsOrigin: primaryLanIp ? `https://${primaryLanIp}:${httpsPort}` : null
+        publicBaseUrl,
+        lanHttpOrigin: publicBaseUrl || (primaryLanIp ? `http://${primaryLanIp}:${httpPort}` : null),
+        lanHttpsOrigin: publicBaseUrl || (primaryLanIp ? `https://${primaryLanIp}:${httpsPort}` : null)
     });
 });
 
